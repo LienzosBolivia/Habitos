@@ -4304,17 +4304,34 @@ function defaultState(){
       if(generation!==calendarGeneration||token!==calendarSession.token)throw new Error('La cuenta de Calendar cambió. Vuelve a sincronizar.');
       if(res.status===401){calendarSession.expiry=0;saveCalendarSession();throw new Error('El acceso a Calendar caducó. Pulsa Conectar / renovar.');}
       if(allowMissing&&[404,410].indexOf(res.status)>=0)return null;
-      if(!res.ok){var err=new Error(res.status===403?'Calendar rechazó el acceso. Comprueba la API habilitada y el permiso del calendario.':res.status===429?'Google limitó las peticiones. Vuelve a sincronizar en unos minutos.':'No se guardó el aviso en Calendar (HTTP '+res.status+').');err.status=res.status;throw err;}
+      if(!res.ok){var reason='';try{reason=JSON.stringify(await res.json()).toLowerCase();}catch(_){}
+        var rate=res.status===429||(res.status===403&&/ratelimit|quota/.test(reason));
+        var err=new Error(rate?'Google limitó las peticiones; se reintenta solo.':res.status===403?'Calendar rechazó el acceso. Comprueba la API habilitada y el permiso del calendario.':'No se guardó el aviso en Calendar (HTTP '+res.status+').');err.status=res.status;err.rate=rate;throw err;}
       return res.status===204?{}:await res.json();
     }catch(e){if(e.name==='AbortError')throw new Error('Google no confirmó el guardado a tiempo. Pulsa Sincronizar; no se duplicarán los avisos.');throw e;}
     finally{clearTimeout(timer);}
   }
-  function connectCalendar(){
+  async function calendarSend(path,method,body,allowMissing){
+    for(var n=0;;n++){
+      try{return await calendarRequest(path,method,body,allowMissing);}
+      catch(e){if(n>=4||!(e.rate||e.status>=500))throw e;await calendarSleep(1000*Math.pow(2,n)+Math.random()*500);}
+    }
+  }
+  var calendarLastSilent=0;
+  /* 2. Renovación silenciosa del token (dura 1 h) mientras la app está abierta. */
+  function maybeRefreshCalendarToken(){
+    if(!calendarSession.email||calendarAuth)return;
+    if(calendarSession.expiry>Date.now()+300000)return;
+    if(Date.now()-calendarLastSilent<120000)return;
+    calendarLastSilent=Date.now();connectCalendar(true,true);
+  }
+  function connectCalendar(silent,force){
+    silent=silent===true;
     if(calendarAuth)return;
-    if(calendarTokenValid()){calendarError='';queueCalendarSync();return;}
+    if(calendarTokenValid()&&!force){calendarError='';queueCalendarSync();return;}
     if(!initDriveTokenClient()){calendarError='Google aún no está disponible. Comprueba internet y vuelve a conectar.';updateCalendarUI();return;}
-    var attempt={generation:++calendarGeneration,timer:null,errorTimer:null};calendarAuth=attempt;calendarError='';updateCalendarUI();
-    function fail(message){if(calendarAuth!==attempt)return;clearTimeout(attempt.timer);clearTimeout(attempt.errorTimer);calendarAuth=null;calendarError=message;updateCalendarUI();}
+    var attempt={generation:silent?calendarGeneration:++calendarGeneration,timer:null,errorTimer:null};calendarAuth=attempt;if(!silent)calendarError='';updateCalendarUI();
+    function fail(message){if(calendarAuth!==attempt)return;clearTimeout(attempt.timer);clearTimeout(attempt.errorTimer);calendarAuth=null;calendarError=silent?'':message;updateCalendarUI();}
     try{
       var client=google.accounts.oauth2.initTokenClient({client_id:DRIVE_CLIENT_ID,scope:CAL_SCOPE+' https://www.googleapis.com/auth/userinfo.email',include_granted_scopes:true,
         callback:async function(response){
@@ -4341,7 +4358,7 @@ function defaultState(){
         }});
       attempt.timer=setTimeout(function(){fail('Google no confirmó el acceso. Vuelve a conectar.');},5*60000);
       /* Directo desde el gesto del usuario, sin awaits ni doble pulsación. */
-      client.requestAccessToken({prompt:calendarSession.email||driveUserEmail?'':'select_account',login_hint:calendarSession.email||driveUserEmail||undefined});
+      client.requestAccessToken({prompt:silent?'none':(calendarSession.email||driveUserEmail?'':'select_account'),login_hint:calendarSession.email||driveUserEmail||undefined});
     }catch(e){fail('No se pudo iniciar la conexión con Calendar.');}
   }
   function calendarEventId(key){
@@ -4350,15 +4367,18 @@ function defaultState(){
   }
   function calendarAt(ds,time){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(ds)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||''))return NaN;
-    return Date.parse(ds+'T'+time+':00-04:00');
+    var p=ds.split('-'),t=time.split(':');
+    return new Date(+p[0],+p[1]-1,+p[2],+t[0],+t[1],0,0).getTime(); /* hora local del dispositivo */
   }
+  function calendarTz(){try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch(e){return 'UTC';}}
+  function calendarSleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
   function calendarDesired(){
     var result={},now=nowMs(),tr=state.tracking||{},c=state.coins||{};
     function add(key,title,at,minutes,description){
       if(!Number.isFinite(at)||at<=now)return;
       result[key]={at:at,body:{id:calendarEventId(key+':'+at),status:'confirmed',summary:'Bitácora · '+title,
         description:(description||'Aviso de Bitácora. Abre la aplicación para continuar.')+'\n'+location.origin+location.pathname,
-        start:{dateTime:new Date(at).toISOString(),timeZone:'America/La_Paz'},end:{dateTime:new Date(at+60000).toISOString(),timeZone:'America/La_Paz'},
+        start:{dateTime:new Date(at).toISOString(),timeZone:calendarTz()},end:{dateTime:new Date(at+60000).toISOString(),timeZone:calendarTz()},
         reminders:{useDefault:false,overrides:(minutes||[0]).filter(function(m){return at-m*60000>now;}).map(function(m){return {method:'popup',minutes:m};})},
         extendedProperties:{private:{bitacora:'alarm-v1',key:key}}}};
     }
@@ -4421,7 +4441,7 @@ function defaultState(){
   async function syncCalendarAlarms(){
     if(!state||!dataReady||window.isImportingBackup)return;
     if(calendarBusy){calendarAgain=true;return;}
-    if(!calendarTokenValid()){updateCalendarUI();return;}
+    if(!calendarTokenValid()){maybeRefreshCalendarToken();updateCalendarUI();return;}
     calendarBusy=true;calendarAgain=false;calendarError='';updateCalendarUI();
     try{
       var run=async function(){
@@ -4429,22 +4449,27 @@ function defaultState(){
         var fresh=readCalendarSession();if(fresh.email===calendarSession.email&&fresh.token===calendarSession.token)calendarSession=fresh;
         var account=calendarAccount();if(!account)throw new Error('Conecta tu cuenta de Calendar.');
         if(!account.id){
-          var cal=await calendarRequest('calendars','POST',{summary:'Bitácora — Avisos',description:'Avisos de tareas, descansos y seguimiento de Bitácora.',timeZone:'America/La_Paz'});
+          var cal=await calendarRequest('calendars','POST',{summary:'Bitácora — Avisos',description:'Avisos de tareas, descansos y seguimiento de Bitácora.',timeZone:calendarTz()});
           account.id=cal.id;saveCalendarSession();
         }
+        var failed=0,lastErr=null;
         var wanted=calendarDesired(),base='calendars/'+encodeURIComponent(account.id)+'/events',now=nowMs();
         /* Cancelar avisos retirados o reprogramados antes de guardar los nuevos. */
         for(var key of Object.keys(account.events)){
           var old=account.events[key];
           if(calendarAgain)return;
           if(!wanted[key]&&(old.at>now||old.at<now-86400000)){
-            await calendarRequest(base+'/'+old.id,'DELETE',null,true);delete account.events[key];saveCalendarSession();
+            try{await calendarSend(base+'/'+old.id,'DELETE',null,true);delete account.events[key];saveCalendarSession();}catch(e){if(!calendarTokenValid())throw e;failed++;lastErr=e;}
           }
         }
         var keys=Object.keys(wanted).sort(function(a,b){return wanted[a].at-wanted[b].at;});
         for(var key of keys){
+         try{
           var item=wanted[key],old=account.events[key];
           if(calendarAgain)return;
+          /* Si cambió la hora, NO se mueve el evento viejo (Android a veces no vuelve a avisar un evento movido):
+             se borra y se crea uno nuevo con ID distinto. Si el borrado falla, queda pendiente y se reintenta. */
+          if(old&&old.at!==item.at){await calendarSend(base+'/'+old.id,'DELETE',null,true);delete account.events[key];saveCalendarSession();old=undefined;}
           if(old)item.body.id=old.id;
           /* No recalcular los avisos restantes de un evento ya confirmado. */
           var stable=JSON.stringify(Object.assign({},item.body,{reminders:null}));
@@ -4452,10 +4477,13 @@ function defaultState(){
           /* Deja constancia del ID antes de enviar: un timeout no crea duplicados. */
           if(!old){account.events[key]={id:item.body.id,at:item.at,stable:null};saveCalendarSession();}
           var event=null;
-          if(old&&old.stable){event=await calendarRequest(base+'/'+item.body.id,'PUT',item.body,true);}
-          if(!event){try{event=await calendarRequest(base,'POST',item.body);}catch(e){if(e.status!==409)throw e;event=await calendarRequest(base+'/'+item.body.id,'PUT',item.body);}}
+          if(old&&old.stable){event=await calendarSend(base+'/'+item.body.id,'PUT',item.body,true);}
+          if(!event){try{event=await calendarSend(base,'POST',item.body);}catch(e){if(e.status!==409)throw e;event=await calendarSend(base+'/'+item.body.id,'PUT',item.body);}}
           account.events[key]={id:event.id||item.body.id,at:item.at,stable:stable};saveCalendarSession();
+                 await calendarSleep(120);
+         }catch(e){if(!calendarTokenValid())throw e;failed++;lastErr=e;}
         }
+        if(failed)throw new Error(failed+' aviso(s) no se guardaron ('+(lastErr&&lastErr.message||'error')+'). Se reintenta al sincronizar.');
         if(!calendarAgain)calendarDirty=false;
       };
       if(navigator.locks)await navigator.locks.request('bitacora-calendar',run);else await run();
@@ -4463,13 +4491,31 @@ function defaultState(){
     finally{calendarBusy=false;updateCalendarUI();if(calendarAgain){calendarAgain=false;queueCalendarSync();}}
   }
   function calendarTick(){
+    maybeRefreshCalendarToken();
     if(nowMs()-calendarLastCheck<60000)return;calendarLastCheck=nowMs();queueCalendarSync();
+  }
+  async function verifyCalendarAlarms(){
+    var out=document.getElementById('calendarVerifyResult');
+    function say(t){if(out){out.style.whiteSpace='pre-line';out.textContent=t;}showToast(t.split('\n')[0]);}
+    if(!calendarTokenValid()){say('Primero conecta Calendar.');connectCalendar();return;}
+    var account=calendarAccount();
+    if(!account||!account.id){say('Todavía no hay calendario creado. Pulsa Sincronizar avisos.');queueCalendarSync();return;}
+    var now=nowMs(),next=null;
+    Object.keys(account.events).forEach(function(k){var e=account.events[k];if(e.stable&&e.at>now&&(!next||e.at<next.at))next={key:k,id:e.id,at:e.at};});
+    if(!next){say('No hay avisos futuros guardados en Calendar.');return;}
+    try{
+      var ev=await calendarSend('calendars/'+encodeURIComponent(account.id)+'/events/'+next.id,'GET',null,true);
+      if(!ev){delete account.events[next.key];saveCalendarSession();say('El evento no existe en Google. Se vuelve a crear.');queueCalendarSync();return;}
+      var ov=(ev.reminders&&ev.reminders.overrides)||[];
+      var when=new Date((ev.start&&ev.start.dateTime)||next.at).toLocaleString();
+      say('Próximo aviso: '+(ev.summary||next.key)+'\nHora en Google (zona '+calendarTz()+'): '+when+'\nNotificaciones: '+(ov.length?ov.map(function(m){return m.minutes+' min antes ('+m.method+')';}).join(', '):'NINGUNA: este evento no avisará')+'\nSi esto es correcto y no suena, el problema está en el teléfono (batería, notificaciones o autoinicio de Calendar).');
+    }catch(e){say(e.message||'No se pudo verificar.');}
   }
   function testCalendarAlarm(){
     if(!calendarTokenValid()){calendarTestRequested=true;connectCalendar();return;}
     calendarSession.testAt=nowMs()+3*60000;saveCalendarSession();queueCalendarSync();showToast('Preparando una prueba en Calendar para dentro de 3 minutos. Comprueba el estado de guardado.');
   }
-  document.addEventListener('visibilitychange',function(){if(!document.hidden)queueCalendarSync();});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){maybeRefreshCalendarToken();queueCalendarSync();}});
   window.addEventListener('online',queueCalendarSync);
 
   /* ===================== Recordatorios por tarea ===================== */
@@ -4494,7 +4540,8 @@ function defaultState(){
   function scheduleTodayReminders(){queueCalendarSync();}
   function exportToIcs(taskText,ds,timeStr){
     if(!timeStr){showToast('Primero guarda una hora para esta tarea.');return;}
-    connectCalendar();
+    if(calendarTokenValid()){queueCalendarSync();showToast('Aviso de «'+taskText+'» enviado a Calendar para las '+timeStr+'.');}
+    else connectCalendar();
   }
 
   /* ===================== Evidencia (modal) ===================== */
@@ -5785,7 +5832,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">📅 Probar aviso de Calendar (3 min)</button><p style="font-size:12px;color:var(--text-muted)">Los avisos guardados los entrega Google Calendar aunque cierres Bitácora. Habilita la sincronización y el sonido de Calendar en tu teléfono. Las rutinas se preparan para los próximos 30 días y se renuevan al abrir la app. Guardado en Google no confirma que el teléfono ya lo haya sincronizado.</p></section>' +
+      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">📅 Probar aviso de Calendar (3 min)</button> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Los avisos guardados los entrega Google Calendar aunque cierres Bitácora. Habilita la sincronización y el sonido de Calendar en tu teléfono. Las rutinas se preparan para los próximos 30 días y se renuevan al abrir la app. Guardado en Google no confirma que el teléfono ya lo haya sincronizado.</p></section>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +
@@ -7926,6 +7973,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
     } else if(action === "calendar-connect"){connectCalendar();
     } else if(action === "enable-alarm"){enableAlarm();
+    } else if(action === "verify-calendar"){verifyCalendarAlarms();
     } else if(action === "edit-viewed-evidence"){
       closeViewEvidenceModal();openEditEvidenceModal(el.getAttribute("data-date"),el.getAttribute("data-id"));
     } else if (action === "edit-evidence"){
