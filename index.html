@@ -4452,7 +4452,7 @@ function defaultState(){
           var cal=await calendarRequest('calendars','POST',{summary:'Bitácora — Avisos',description:'Avisos de tareas, descansos y seguimiento de Bitácora.',timeZone:calendarTz()});
           account.id=cal.id;saveCalendarSession();
         }
-        var failed=0,lastErr=null;
+        var failed=0,lastErr=null,processed=0;
         var wanted=calendarDesired(),base='calendars/'+encodeURIComponent(account.id)+'/events',now=nowMs();
         /* Cancelar avisos retirados o reprogramados antes de guardar los nuevos. */
         for(var key of Object.keys(account.events)){
@@ -4467,9 +4467,6 @@ function defaultState(){
          try{
           var item=wanted[key],old=account.events[key];
           if(calendarAgain)return;
-          /* Si cambió la hora, NO se mueve el evento viejo (Android a veces no vuelve a avisar un evento movido):
-             se borra y se crea uno nuevo con ID distinto. Si el borrado falla, queda pendiente y se reintenta. */
-          if(old&&old.at!==item.at){await calendarSend(base+'/'+old.id,'DELETE',null,true);delete account.events[key];saveCalendarSession();old=undefined;}
           if(old)item.body.id=old.id;
           /* No recalcular los avisos restantes de un evento ya confirmado. */
           var stable=JSON.stringify(Object.assign({},item.body,{reminders:null}));
@@ -4480,7 +4477,7 @@ function defaultState(){
           if(old&&old.stable){event=await calendarSend(base+'/'+item.body.id,'PUT',item.body,true);}
           if(!event){try{event=await calendarSend(base,'POST',item.body);}catch(e){if(e.status!==409)throw e;event=await calendarSend(base+'/'+item.body.id,'PUT',item.body);}}
           account.events[key]={id:event.id||item.body.id,at:item.at,stable:stable};saveCalendarSession();
-                 await calendarSleep(120);
+                 if(++processed>8)await calendarSleep(120); /* pausa solo en lotes grandes */
          }catch(e){if(!calendarTokenValid())throw e;failed++;lastErr=e;}
         }
         if(failed)throw new Error(failed+' aviso(s) no se guardaron ('+(lastErr&&lastErr.message||'error')+'). Se reintenta al sincronizar.');
