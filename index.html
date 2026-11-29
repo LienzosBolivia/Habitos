@@ -1609,6 +1609,8 @@
   .follow-entry label{flex:1;min-width:115px;font-size:12px;}
   .follow-picker{margin:14px 0;}.follow-picker label{display:block;margin:10px 0;font-size:13px;overflow-wrap:anywhere;}
   #followPlanModal label{display:block;margin:14px 0;font-size:13px;}
+.calendar-alarm-bar{margin:8px auto;padding:10px 14px;max-width:760px;border:1px solid var(--ink-700);border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);background:var(--ink-850)}
+.calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
 </style>
 </head>
 <body>
@@ -1628,6 +1630,10 @@
 </header>
 
 <div id="dataOperationNotice" role="status" aria-live="assertive" hidden>Protegiendo y restaurando tus datos…</div>
+<section class="calendar-alarm-bar" aria-label="Avisos de Google Calendar">
+  <span id="calendarAlarmStatus" role="status" aria-live="polite">Conecta Google Calendar para guardar tus avisos.</span>
+  <button type="button" class="btn-secondary" id="calendarAlarmConnect" data-action="calendar-connect">Conectar / renovar Calendar</button>
+</section>
 <div id="localSaveStatus" class="save-status" role="status"></div>
 <main id="app"></main>
 
@@ -2050,66 +2056,16 @@
     if (want) startTrainSound(); else stopTrainSound();
   }
 
-  /* Alarma independiente del audio del tren. Los plazos se recuperan al volver. */
-  var alarmCtx=null, alarmPending=false, alarmPlan="", alarmNodes=[];
+  /* Los avisos se entregan exclusivamente mediante Google Calendar. */
   function alarmState(){if(!state.alarm)state.alarm={fired:{}};if(!state.alarm.fired)state.alarm.fired={};return state.alarm;}
-  function alarmTone(at,scheduled){
-    if(!alarmCtx||alarmCtx.state!=="running"){alarmPending=true;return;}
-    for(var i=0;i<8;i++){
-      var osc=alarmCtx.createOscillator(),gain=alarmCtx.createGain(),t=at+i*0.4;
-      osc.frequency.value=i%2?880:660;gain.gain.setValueAtTime(0,t);gain.gain.linearRampToValueAtTime(0.3,t+0.02);gain.gain.linearRampToValueAtTime(0,t+0.3);
-      osc.connect(gain);gain.connect(alarmCtx.destination);osc.start(t);osc.stop(t+0.35);if(scheduled)alarmNodes.push(osc);
-      osc.onended=function(){try{this.disconnect();}catch(e){}};
-    }
-  }
-  async function unlockAlarm(){
-    try{var C=window.AudioContext||window.webkitAudioContext;if(!C)return false;
-      if(!alarmCtx)alarmCtx=new C();if(alarmCtx.state!=="running")await alarmCtx.resume();
-      if(alarmCtx.state!=="running")return false;
-      if(alarmPending){alarmPending=false;alarmTone(alarmCtx.currentTime);}
-      alarmPlan="";checkDeadlineAlarms();return true;
-    }catch(e){return false;}
-  }
-  function playNotifAudio(){
-    if(alarmCtx&&alarmCtx.state==="running")alarmTone(alarmCtx.currentTime);
-    else {alarmPending=true;unlockAlarm();}
-  }
+  function playNotifAudio(){} /* Compatibilidad: ninguna alarma depende del navegador. */
   function fireDeadlineAlarm(key,title){
     var a=alarmState();if(a.fired[key])return;
     a.fired[key]=nowMs();var keys=Object.keys(a.fired);if(keys.length>100)delete a.fired[keys[0]];
-    playNotifAudio();
-    if(navigator.vibrate)navigator.vibrate([300,150,300,150,500]);
-    if(window.Notification&&Notification.permission==="granted"&&navigator.serviceWorker){
-      navigator.serviceWorker.getRegistration().then(function(reg){if(reg)return reg.showNotification(title,{body:"Abre Bitácora para volver a tu travesía.",tag:key,icon:"./icon-192.png",requireInteraction:true});}).catch(function(){});
-    }
-    persist();showToast("⏰ "+title);
+    persist();showToast('⏰ '+title);
   }
-  function checkDeadlineAlarms(){
-    if(!state||!dataReady||window.isImportingBackup)return;
-    var c=state.coins||{},tr=state.tracking||{},deadlines=[];
-    if(c.breakUntil)deadlines.push({at:c.breakUntil,title:"Terminó tu tiempo libre",key:"break:"+c.breakUntil});
-    if(tr.status!=="inactive"&&tr.sessionEndsAt)deadlines.push({at:tr.sessionEndsAt,title:"Terminó tu sesión",key:"session:"+tr.sessionEndsAt});
-    if(tr.status==="task"&&tr.startTime&&tr.targetLimit&&!breakActive()){
-      var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{};
-      var base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
-      var at=tr.startTime+(tr.targetLimit-base)*1000;
-      deadlines.push({at:at,title:"Terminó el tiempo de tu tarea",key:"task:"+(tr.subtaskId||tr.taskId)+":"+tr.targetLimit+":"+Math.round(at/1000)});
-    }
-    var future=[];deadlines.forEach(function(d){if(d.at<=nowMs())fireDeadlineAlarm(d.key,d.title);else if(!alarmState().fired[d.key])future.push(d);});
-    var plan=JSON.stringify(future);
-    if(plan!==alarmPlan){alarmNodes.forEach(function(n){try{n.stop();}catch(e){}});alarmNodes=[];alarmPlan=plan;
-      if(alarmCtx&&alarmCtx.state==="running")future.forEach(function(d){alarmTone(alarmCtx.currentTime+(d.at-nowMs())/1000,true);});
-    }
-  }
-  async function enableAlarm(){
-    var ok=await unlockAlarm();
-    if(window.Notification&&Notification.permission==="default")try{await Notification.requestPermission();}catch(e){}
-    playNotifAudio();showToast(ok?"🔔 Alarma probada. Comprueba también el volumen multimedia del teléfono.":"Toca de nuevo para habilitar el sonido de alarma.");
-  }
-  document.addEventListener("pointerdown",function(){unlockAlarm();},{passive:true});
-  document.addEventListener("keydown",function(){unlockAlarm();});
-  document.addEventListener("visibilitychange",function(){if(!document.hidden){unlockAlarm();if(dataReady)updateLiveTimers();}});
-  window.addEventListener("pageshow",function(){if(dataReady){unlockAlarm();updateLiveTimers();}});
+  function checkDeadlineAlarms(){calendarTick();}
+  function enableAlarm(){testCalendarAlarm();}
 
 /* --- BOTÓN PARA RECUPERAR RESÚMENES TERMINADOS DESDE DRIVE --- */
   var btnRecover = document.getElementById("btnRecoverSummaries");
@@ -2502,7 +2458,7 @@ function defaultState(){
   }
   function persist(){
     if (!dataReady || window.isImportingBackup) return Promise.resolve(false);
-    queueMicrotask(checkDeadlineAlarms);
+    queueCalendarSync();
     var snapshot = JSON.stringify(state);
     localRevision++;
     markSyncPending();
@@ -4299,9 +4255,224 @@ function defaultState(){
     toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 2400);
   }
 
-  /* ===================== Recordatorios por tarea ===================== */
-  var reminderTimers = {};
+  /* ===================== Avisos externos: Google Calendar ===================== */
+  var CAL_SCOPE='https://www.googleapis.com/auth/calendar.app.created';
+  var CAL_STORAGE='bitacora_calendar_v1',calendarTimer=null,calendarBusy=false,calendarAgain=false;
+  var calendarAuth=null,calendarGeneration=0,calendarError='',calendarDirty=true,calendarLastCheck=0,calendarTestRequested=false;
+  var calendarSession=readCalendarSession();
+  function readCalendarSession(){
+    try{var v=JSON.parse(localStorage.getItem(CAL_STORAGE)||'null');
+      if(v&&typeof v==='object'&&typeof v.email==='string'&&v.accounts&&typeof v.accounts==='object')return v;
+    }catch(e){}
+    return {email:'',token:'',expiry:0,accounts:{}};
+  }
+  function saveCalendarSession(){
+    localStorage.setItem(CAL_STORAGE,JSON.stringify(calendarSession));
+  }
+  function calendarAccount(){
+    var email=calendarSession.email;
+    if(!email)return null;
+    if(!calendarSession.accounts[email])calendarSession.accounts[email]={id:'',events:{}};
+    return calendarSession.accounts[email];
+  }
+  function calendarTokenValid(){return !!calendarSession.token&&calendarSession.expiry>Date.now()+5000;}
+  function calendarStatus(){
+    if(calendarAuth)return 'Completa la autorización de Google Calendar…';
+    if(calendarError)return '⚠ '+calendarError;
+    if(calendarBusy)return 'Guardando avisos en Google Calendar…';
+    if(!calendarTokenValid())return '⚠ '+(calendarSession.email?'Renueva Calendar para guardar cambios. Los avisos ya guardados permanecen.':'Conecta Google Calendar: todavía no se están guardando tus avisos.');
+    if(calendarDirty)return 'Cambios pendientes de guardar en Calendar.';
+    return '✓ Avisos guardados en Calendar · rutinas: 30 días · '+calendarSession.email;
+  }
+  function updateCalendarUI(){
+    var el=document.getElementById('calendarAlarmStatus'),btn=document.getElementById('calendarAlarmConnect');
+    if(el)el.textContent=calendarStatus();
+    if(btn){btn.disabled=!!calendarAuth;btn.textContent=calendarTokenValid()?'Sincronizar avisos':'Conectar / renovar Calendar';}
+  }
+  function queueCalendarSync(){
+    if(!state||!dataReady||window.isImportingBackup)return;
+    calendarDirty=true;updateCalendarUI();
+    if(calendarTimer)clearTimeout(calendarTimer);
+    calendarTimer=setTimeout(function(){calendarTimer=null;syncCalendarAlarms();},150);
+  }
+  async function calendarRequest(path,method,body,allowMissing){
+    if(!calendarTokenValid())throw new Error('Renueva Calendar para guardar los avisos pendientes.');
+    var token=calendarSession.token,generation=calendarGeneration,controller=new AbortController();
+    var timer=setTimeout(function(){controller.abort();},20000);
+    try{
+      var res=await fetch('https://www.googleapis.com/calendar/v3/'+path,{method:method||'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:controller.signal});
+      if(generation!==calendarGeneration||token!==calendarSession.token)throw new Error('La cuenta de Calendar cambió. Vuelve a sincronizar.');
+      if(res.status===401){calendarSession.expiry=0;saveCalendarSession();throw new Error('El acceso a Calendar caducó. Pulsa Conectar / renovar.');}
+      if(allowMissing&&[404,410].indexOf(res.status)>=0)return null;
+      if(!res.ok){var err=new Error(res.status===403?'Calendar rechazó el acceso. Comprueba la API habilitada y el permiso del calendario.':res.status===429?'Google limitó las peticiones. Vuelve a sincronizar en unos minutos.':'No se guardó el aviso en Calendar (HTTP '+res.status+').');err.status=res.status;throw err;}
+      return res.status===204?{}:await res.json();
+    }catch(e){if(e.name==='AbortError')throw new Error('Google no confirmó el guardado a tiempo. Pulsa Sincronizar; no se duplicarán los avisos.');throw e;}
+    finally{clearTimeout(timer);}
+  }
+  function connectCalendar(){
+    if(calendarAuth)return;
+    if(calendarTokenValid()){calendarError='';queueCalendarSync();return;}
+    if(!initDriveTokenClient()){calendarError='Google aún no está disponible. Comprueba internet y vuelve a conectar.';updateCalendarUI();return;}
+    var attempt={generation:++calendarGeneration,timer:null,errorTimer:null};calendarAuth=attempt;calendarError='';updateCalendarUI();
+    function fail(message){if(calendarAuth!==attempt)return;clearTimeout(attempt.timer);clearTimeout(attempt.errorTimer);calendarAuth=null;calendarError=message;updateCalendarUI();}
+    try{
+      var client=google.accounts.oauth2.initTokenClient({client_id:DRIVE_CLIENT_ID,scope:CAL_SCOPE+' https://www.googleapis.com/auth/userinfo.email',include_granted_scopes:true,
+        callback:async function(response){
+          if(calendarAuth!==attempt)return;
+          if(!response||response.error||!response.access_token){fail('No se autorizó Calendar. Tus datos permanecen guardados.');return;}
+          clearTimeout(attempt.errorTimer);
+          if(!google.accounts.oauth2.hasGrantedAllScopes(response,CAL_SCOPE)){fail('Falta autorizar el permiso de Calendar.');return;}
+          try{
+            var lifetime=Number(response.expires_in);if(!Number.isFinite(lifetime)||lifetime<=0||lifetime>86400)throw new Error('Google devolvió una autorización inválida.');
+            var controller=new AbortController(),timer=setTimeout(function(){controller.abort();},10000),res;
+            try{res=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+response.access_token},signal:controller.signal});}finally{clearTimeout(timer);}
+            if(!res.ok)throw new Error('No se pudo comprobar la cuenta de Calendar.');
+            var info=await res.json();if(typeof info.email!=='string'||!info.email)throw new Error('No se pudo identificar tu cuenta de Calendar.');
+            if(calendarAuth!==attempt)return;
+            clearTimeout(attempt.timer);
+            calendarSession.email=info.email;calendarSession.token=response.access_token;calendarSession.expiry=Date.now()+lifetime*1000;
+            calendarAccount();
+            if(calendarTestRequested){calendarSession.testAt=nowMs()+3*60000;calendarTestRequested=false;}
+            saveCalendarSession();calendarAuth=null;calendarError='';queueCalendarSync();
+          }catch(e){fail(e.name==='AbortError'?'No se pudo comprobar tu cuenta a tiempo. Vuelve a conectar.':e.message);}
+        },error_callback:function(e){
+          if(e&&e.type==='popup_closed')attempt.errorTimer=setTimeout(function(){fail('La ventana de Google se cerró sin confirmar. Vuelve a conectar desde Chrome.');},800);
+          else fail('No se pudo abrir Google. Permite las ventanas emergentes y vuelve a conectar.');
+        }});
+      attempt.timer=setTimeout(function(){fail('Google no confirmó el acceso. Vuelve a conectar.');},5*60000);
+      /* Directo desde el gesto del usuario, sin awaits ni doble pulsación. */
+      client.requestAccessToken({prompt:calendarSession.email||driveUserEmail?'':'select_account',login_hint:calendarSession.email||driveUserEmail||undefined});
+    }catch(e){fail('No se pudo iniciar la conexión con Calendar.');}
+  }
+  function calendarEventId(key){
+    /* ID estable hexadecimal permitido por Calendar. Reintentos actualizan el mismo evento. */
+    var out='b';for(var seed=0;seed<4;seed++){var h=(2166136261+seed*1013904223)>>>0;for(var i=0;i<key.length;i++){h^=key.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}out+=h.toString(16).padStart(8,'0');}return out;
+  }
+  function calendarAt(ds,time){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(ds)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time||''))return NaN;
+    return Date.parse(ds+'T'+time+':00-04:00');
+  }
+  function calendarDesired(){
+    var result={},now=nowMs(),tr=state.tracking||{},c=state.coins||{};
+    function add(key,title,at,minutes,description){
+      if(!Number.isFinite(at)||at<=now)return;
+      result[key]={at:at,body:{id:calendarEventId(key+':'+at),status:'confirmed',summary:'Bitácora · '+title,
+        description:(description||'Aviso de Bitácora. Abre la aplicación para continuar.')+'\n'+location.origin+location.pathname,
+        start:{dateTime:new Date(at).toISOString(),timeZone:'America/La_Paz'},end:{dateTime:new Date(at+60000).toISOString(),timeZone:'America/La_Paz'},
+        reminders:{useDefault:false,overrides:(minutes||[0]).filter(function(m){return at-m*60000>now;}).map(function(m){return {method:'popup',minutes:m};})},
+        extendedProperties:{private:{bitacora:'alarm-v1',key:key}}}};
+    }
+    add('break','Terminó tu tiempo libre',c.breakUntil);
+    if(tr.status!=='inactive')add('session','Terminó tu sesión',tr.sessionEndsAt);
+    var idleAt=c.breakUntil>now?c.breakUntil+600000:tr.startTime?tr.startTime+600000:0;
+    if(tr.status==='thinking'&&idleAt&&(!tr.sessionEndsAt||idleAt<tr.sessionEndsAt))add('thinking','10 minutos en el andén: elige una tarea',idleAt);
+    if(tr.status==='task'&&tr.startTime&&tr.targetLimit&&!breakActive()){
+      var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
+      var end=tr.startTime+(tr.targetLimit-base)*1000;
+      add('running-task','Terminó el tiempo de tu tarea',end);
+      if(!tr.followKey)add('task-grace','Tiempo de tarea excedido en 10 minutos',end+600000);
+    }
+    Object.keys(tr.until||{}).forEach(function(k){if(tr[k])add('difficulty:'+k,'Terminó el multiplicador de '+k,tr.until[k]);});
+    if(state.rpg)add('booster','Terminó tu duplicador de monedas',state.rpg.coinBoostUntil);
+    var dates=new Set(),today=todayStr();
+    /* Las rutinas se preparan 30 días por adelantado y se renuevan al abrir la app. */
+    for(var day=0;day<30;day++){
+      var autoDs=addDays(today,day);dates.add(autoDs);
+      if(tr.autoStartEnabled!==false&&(autoDs!==today||(tr.lastAutoStartDs!==today&&tr.status==='inactive'))){
+        var autoAt=calendarAt(autoDs,pad(AUTO_START_HOUR)+':00');
+        add('auto-start:'+autoDs,'Hora de iniciar tu sesión',autoAt);
+        add('auto-end:'+autoDs,'Fin previsto de la sesión automática',autoAt+AUTO_SESSION_HOURS*3600000);
+      }
+    }
+    Object.keys(state.reminders||{}).forEach(function(k){dates.add(k.split('|')[0]);});
+    (state.oneoff||[]).forEach(function(t){if(t.date>=today)dates.add(t.date);});
+    Object.keys(state.selectedProjectByDate||{}).forEach(function(ds){if(ds>=today)dates.add(ds);});
+    dates.forEach(function(ds){
+      if(ds<today)return;
+      getTasksForDate(ds).forEach(function(t){
+        if(getStatus(ds,t.id)==='done')return;
+        if(ds>=addDays(today,30)&&(t.type==='habit'||t.type==='routine')&&!(state.reminders||{})[reminderKey(ds,t.id)])return;
+        var follow=state.follow&&state.follow.enabled&&state.follow.days&&state.follow.days[ds];
+        var entries=follow&&Object.values(follow.entries||{}),hasFollow=entries&&entries.some(function(e){return e.selected&&e.taskId===t.id&&e.time;});
+        if(!hasFollow){
+          var plannedAt=calendarAt(ds,getReminder(ds,t.id));
+          add('reminder:'+ds+':'+t.id,t.text,plannedAt,[30,15,10,5,0]);
+          var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
+          if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
+            add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,plannedAt+(limit-spent)*1000);
+        }
+      });
+    });
+    if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){
+      if(ds<today)return;
+      Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
+        if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
+        var at=calendarAt(ds,e.time),key='follow:'+ds+':'+e.key;
+        add(key,e.text,at,[30,15,10,5,0],'A 30 minutos: confirma o cambia la hora entrando en Bitácora. Los demás avisos recuerdan tu compromiso.');
+        /* Conserva los avisos de 3, 2 y 1 min sin superar cinco por evento. */
+        [3,2,1].forEach(function(m){add(key+':near:'+m,'Faltan '+m+' min · '+e.text,at-m*60000);});
+        if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);
+      });
+    });
+    /* Un aviso de prueba solicitado explícitamente, no generado por cada reintento. */
+    if(calendarSession.testAt)add('test','Prueba de aviso de Calendar',calendarSession.testAt);
+    return result;
+  }
+  async function syncCalendarAlarms(){
+    if(!state||!dataReady||window.isImportingBackup)return;
+    if(calendarBusy){calendarAgain=true;return;}
+    if(!calendarTokenValid()){updateCalendarUI();return;}
+    calendarBusy=true;calendarAgain=false;calendarError='';updateCalendarUI();
+    try{
+      var run=async function(){
+        /* Otra pestaña puede haber confirmado operaciones mientras esperábamos el lock. */
+        var fresh=readCalendarSession();if(fresh.email===calendarSession.email&&fresh.token===calendarSession.token)calendarSession=fresh;
+        var account=calendarAccount();if(!account)throw new Error('Conecta tu cuenta de Calendar.');
+        if(!account.id){
+          var cal=await calendarRequest('calendars','POST',{summary:'Bitácora — Avisos',description:'Avisos de tareas, descansos y seguimiento de Bitácora.',timeZone:'America/La_Paz'});
+          account.id=cal.id;saveCalendarSession();
+        }
+        var wanted=calendarDesired(),base='calendars/'+encodeURIComponent(account.id)+'/events',now=nowMs();
+        /* Cancelar avisos retirados o reprogramados antes de guardar los nuevos. */
+        for(var key of Object.keys(account.events)){
+          var old=account.events[key];
+          if(calendarAgain)return;
+          if(!wanted[key]&&(old.at>now||old.at<now-86400000)){
+            await calendarRequest(base+'/'+old.id,'DELETE',null,true);delete account.events[key];saveCalendarSession();
+          }
+        }
+        var keys=Object.keys(wanted).sort(function(a,b){return wanted[a].at-wanted[b].at;});
+        for(var key of keys){
+          var item=wanted[key],old=account.events[key];
+          if(calendarAgain)return;
+          if(old)item.body.id=old.id;
+          /* No recalcular los avisos restantes de un evento ya confirmado. */
+          var stable=JSON.stringify(Object.assign({},item.body,{reminders:null}));
+          if(old&&old.stable===stable)continue;
+          /* Deja constancia del ID antes de enviar: un timeout no crea duplicados. */
+          if(!old){account.events[key]={id:item.body.id,at:item.at,stable:null};saveCalendarSession();}
+          var event=null;
+          if(old&&old.stable){event=await calendarRequest(base+'/'+item.body.id,'PUT',item.body,true);}
+          if(!event){try{event=await calendarRequest(base,'POST',item.body);}catch(e){if(e.status!==409)throw e;event=await calendarRequest(base+'/'+item.body.id,'PUT',item.body);}}
+          account.events[key]={id:event.id||item.body.id,at:item.at,stable:stable};saveCalendarSession();
+        }
+        if(!calendarAgain)calendarDirty=false;
+      };
+      if(navigator.locks)await navigator.locks.request('bitacora-calendar',run);else await run();
+    }catch(e){calendarDirty=true;calendarError=e.message||'No se guardaron todos los avisos. Vuelve a sincronizar.';}
+    finally{calendarBusy=false;updateCalendarUI();if(calendarAgain){calendarAgain=false;queueCalendarSync();}}
+  }
+  function calendarTick(){
+    if(nowMs()-calendarLastCheck<60000)return;calendarLastCheck=nowMs();queueCalendarSync();
+  }
+  function testCalendarAlarm(){
+    if(!calendarTokenValid()){calendarTestRequested=true;connectCalendar();return;}
+    calendarSession.testAt=nowMs()+3*60000;saveCalendarSession();queueCalendarSync();showToast('Preparando una prueba en Calendar para dentro de 3 minutos. Comprueba el estado de guardado.');
+  }
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)queueCalendarSync();});
+  window.addEventListener('online',queueCalendarSync);
 
+  /* ===================== Recordatorios por tarea ===================== */
   function reminderKey(ds, taskId){ return ds + "|" + taskId; }
   function getReminder(ds, taskId){
     var r = (state.reminders && state.reminders[reminderKey(ds, taskId)]) || null;
@@ -4320,63 +4491,10 @@ function defaultState(){
     persist();
     scheduleTodayReminders();
   }
-  function scheduleTodayReminders(){
-    Object.keys(reminderTimers).forEach(function(k){ clearTimeout(reminderTimers[k]); });
-    reminderTimers = {};
-    if (!state.reminders || !("Notification" in window) || Notification.permission !== "granted") return;
-    var today = todayStr(), now = new Date();
-    Object.keys(state.reminders).forEach(function(key){
-      var parts = key.split("|"), ds = parts[0], taskId = parts[1];
-      if (ds !== today) return;
-      var timeStr = state.reminders[key];
-      if (!timeStr) return;
-      var tp = timeStr.split(":");
-      var target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), +tp[0], +tp[1], 0);
-      var delay = target - now;
-      if (delay < 0) return;
-      reminderTimers[key] = setTimeout(function(){
-        var tasks = getTasksForDate(today);
-        var task = tasks.find(function(t){ return t.id === taskId; });
-        if (!task || getStatus(today, taskId) === "done") return;
-        try { new Notification("⏰ Bitácora — Recordatorio", { body: task.text, tag: "bitacora-" + key }); } catch(e){}
-      }, delay);
-    });
-  }
-  function requestNotifPermission(callback){
-    if (!("Notification" in window)){ callback("unsupported"); return; }
-    if (Notification.permission === "granted"){ callback("granted"); return; }
-    if (Notification.permission === "denied"){ callback("denied"); return; }
-    Notification.requestPermission().then(function(p){ callback(p); });
-  }
-
-  /* ===================== ICS / Google Calendar ===================== */
-  function exportToIcs(taskText, ds, timeStr){
-    var d = strToDate(ds);
-    var y = d.getFullYear(), mo = pad(d.getMonth()+1), day = pad(d.getDate());
-    var dates;
-    var ctz = "America/La_Paz";
-    if (timeStr){
-      var tp = timeStr.split(":");
-      var h = pad(+tp[0]), m = pad(+tp[1]);
-      var dtStart = y + mo + day + "T" + h + m + "00";
-      var totalMin = +tp[0]*60 + +tp[1] + 30;
-      var endH = pad(Math.floor(totalMin/60)%24), endM = pad(totalMin%60);
-      var endDay = day, endMo = mo, endY = y;
-      if (totalMin >= 1440){
-        var nextD = new Date(y, +mo-1, +day+1);
-        endY = nextD.getFullYear(); endMo = pad(nextD.getMonth()+1); endDay = pad(nextD.getDate());
-      }
-      dates = dtStart + "/" + (endY + endMo + endDay + "T" + endH + endM + "00");
-    } else {
-      var dateStr = y + mo + day;
-      dates = dateStr + "/" + dateStr;
-    }
-    var url = "https://calendar.google.com/calendar/render?action=TEMPLATE"
-      + "&text=" + encodeURIComponent(taskText)
-      + "&dates=" + encodeURIComponent(dates)
-      + "&ctz="   + encodeURIComponent(ctz);
-    window.open(url, "_blank");
-    showToast("Abriendo Google Calendar…");
+  function scheduleTodayReminders(){queueCalendarSync();}
+  function exportToIcs(taskText,ds,timeStr){
+    if(!timeStr){showToast('Primero guarda una hora para esta tarea.');return;}
+    connectCalendar();
   }
 
   /* ===================== Evidencia (modal) ===================== */
@@ -4924,9 +5042,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
     var panelHtml = "";
     if (panelOpen){
-      var notifStatus = ("Notification" in window) ? Notification.permission : "unsupported";
-      var deniedMsg = notifStatus === "denied"
-        ? '<div class="notif-denied-msg">⚠ Notificaciones bloqueadas en el navegador — igual podés exportar al calendario.</div>' : "";
+      var deniedMsg = '<div class="notif-denied-msg">Los avisos se guardan en Google Calendar. Comprueba su estado en la barra superior.</div>';
       panelHtml = (
         '<div class="reminder-inline-form">' +
           '<label>⏰ Hora:</label>' +
@@ -5638,7 +5754,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     var f=followState(),day=f.enabled?syncFollowDay():f.days[followToday()],entries=day?Object.values(day.entries):[];
     var selected=entries.filter(function(e){return e.selected&&followAvailable(followToday(),e);});
     return '<section class="block follow-panel"><div class="block-title">Seguimiento de hoy</div><button type="button" class="btn-secondary" role="switch" aria-checked="'+f.enabled+'" data-action="follow-toggle">'+(f.enabled?'🟢 Desactivar seguimiento':'⚪ Activar seguimiento')+'</button>'+
-      '<p class="archive-help">Tu lista de compromisos dentro de las tareas de hoy. Las tareas principales se incluyen automáticamente; las subtareas solo si las eliges. Avisos a 30, 15, 10, 5, 3, 2 y 1 minutos. La ejecución respeta los descansos y espera si ya estás trabajando en otra tarea.</p>'+
+      '<p class="archive-help">Tu lista de compromisos dentro de las tareas de hoy. Las tareas principales se incluyen automáticamente; las subtareas solo si las eliges. Avisos de Calendar a 30, 15, 10, 5, 3, 2 y 1 minutos y a la hora fijada. Abre Bitácora desde el aviso para confirmar o cambiar el horario. La ejecución respeta los descansos y espera si ya estás trabajando en otra tarea.</p>'+
       '<p class="archive-help">Al cerrar el día (00:00), solo los compromisos con una hora guardada y sin completar cuestan <b>5 🪙 por tarea principal</b>, una sola vez. Las tareas sin hora y las subtareas que no elegiste no se cobran. Marcar completada basta: no se exige evidencia para evitar la multa. Puedes quitar un compromiso antes de iniciarlo; desactivarlo o quitarlo después de empezar no cancela esa obligación. Si falta saldo, el resto queda pendiente.</p>'+
       ((coinState().followPenaltyDue||0)>0?'<p style="color:var(--missed)">Penalizaciones pendientes: '+coinState().followPenaltyDue+' 🪙</p>':'')+
       (f.enabled?'<details class="follow-picker" '+(followPickerOpen?'open':'')+'><summary>Elegir tareas y añadir subtareas</summary>'+entries.filter(function(e){return followAvailable(followToday(),e);}).map(function(e){return '<label><input type="checkbox" data-action="follow-select" data-key="'+escapeHtml(e.key)+'" '+(e.selected?'checked':'')+' /> '+(e.subId?'↳ ':'')+escapeHtml(e.text)+(e.subId?' <small>('+escapeHtml(e.parentText)+')</small>':'')+'</label>';}).join('')+'</details><div id="followSelectedList">'+(!selected.length?'<p class="archive-help">No hay tareas en tu lista. Puedes añadir tareas de hoy y seleccionarlas aquí.</p>':'')+
@@ -5669,7 +5785,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">🔔 Activar y probar alarma</button><p style="font-size:12px;color:var(--text-muted)">Sonido independiente del tren. Permite las notificaciones y comprueba el volumen multimedia. Android puede suspender una web en segundo plano: al volver recuperaremos los avisos pendientes.</p></section>' +
+      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">📅 Probar aviso de Calendar (3 min)</button><p style="font-size:12px;color:var(--text-muted)">Los avisos guardados los entrega Google Calendar aunque cierres Bitácora. Habilita la sincronización y el sonido de Calendar en tu teléfono. Las rutinas se preparan para los próximos 30 días y se renuevan al abrir la app. Guardado en Google no confirma que el teléfono ya lo haya sincronizado.</p></section>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +
@@ -7808,6 +7924,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       var gparts = gkey.split("_");
       openViewEvidenceModal(gparts[0], gparts.slice(1).join("_"));
 
+    } else if(action === "calendar-connect"){connectCalendar();
     } else if(action === "enable-alarm"){enableAlarm();
     } else if(action === "edit-viewed-evidence"){
       closeViewEvidenceModal();openEditEvidenceModal(el.getAttribute("data-date"),el.getAttribute("data-id"));
@@ -7967,11 +8084,8 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       openReminderPanel = null;
       renderActiveTab();
       
-      /* 2. Intentar pedir permiso visual, pero si falla, ya está guardado */
-      requestNotifPermission(function(perm){
-         if (perm === "granted") showToast("Guardado. Ejecución obligatoria a las " + timeVal + ".");
-         else showToast("Auto-ejecución guardada (Alertas de Android bloqueadas).");
-      });
+      connectCalendar();
+      showToast('Horario guardado en Bitácora. Comprueba arriba su confirmación en Calendar.');
 
     } else if (action === "clear-reminder"){
       var clearId = el.getAttribute("data-id");
@@ -7983,9 +8097,10 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       var r = state.routines.find(function(x){ return x.id === clearId; });
       if (r) delete r.time;
 
+      persist();
       openReminderPanel = null;
       renderActiveTab();
-      showToast("Auto-ejecución eliminada.");
+      showToast("Horario eliminado. Comprueba la cancelación en Calendar.");
 
     } else if (action === "export-ics"){
       var icsDs   = el.getAttribute("data-date");
