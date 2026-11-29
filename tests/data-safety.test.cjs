@@ -15,6 +15,9 @@ function openApp(){
   const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
+      connectCalendar,calendarDesired,syncCalendarAlarms,calendarEventId,calendarAt,calendarStatus,testCalendarAlarm,
+      get calendar(){return calendarSession;},get calendarError(){return calendarError;},
+      setCalendar(v){calendarSession=v;},
       init,initDB,defaultState,persist,storageGet,storageSet,dbSet,dbGet,dbReadAllWithCursor,
       handleAuthClick,ensureToken,requestDriveAuthorization,restoreDriveAuthorization,expireDriveAuthorization,driveTokenValid,silentTokenRenew,saveDriveSession,loadDriveSession,fetchDrive,disconnectDrive,failDriveAuthAttempt,
     get authAttempt(){return driveAuthAttempt;},get authToken(){return driveAccessToken;},get authExpiry(){return driveTokenExpiry;},get authEmail(){return driveUserEmail;},get identityPending(){return driveIdentityPending;},
@@ -421,10 +424,10 @@ test('stocked passes charge only on purchase and ledger reconciles to opening ba
   assert.equal(a.state.coins.ledger.filter(t=>t.kind==='purchase').length,1);assert.equal(a.state.coins.ledger.filter(t=>t.kind==='item-use').length,1);
 }));
 
-test('alarm recovers expired break once without train audio and sounds session expiry',()=>fixture(async({w,a})=>{
+test('expired breaks and sessions reconcile once without browser alarm audio',()=>fixture(async({w,a})=>{
   const tones=[];class Audio{constructor(){this.state='suspended';this.currentTime=0;this.destination={};}async resume(){this.state='running';}createOscillator(){return {frequency:{},connect(){},start(t){tones.push(t);},stop(){},disconnect(){}};}createGain(){return {gain:{setValueAtTime(){},linearRampToValueAtTime(){}},connect(){}};}}
   w.AudioContext=Audio;let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{balance:1,breakUntil:now-1},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+100000}});
-  await a.enableAlarm();assert.ok(tones.length>=8);a.updateLiveTimers();const n=tones.length;a.updateLiveTimers();assert.equal(tones.length,n);
+  a.updateLiveTimers();assert.equal(tones.length,0);const n=tones.length;a.updateLiveTimers();assert.equal(tones.length,n);
   assert.equal(Object.keys(a.state.alarm.fired).filter(k=>k.startsWith('break:')).length,1);
   now+=100001;a.updateLiveTimers();assert.equal(a.state.tracking.status,'inactive');assert.ok(Object.keys(a.state.alarm.fired).some(k=>k.startsWith('session:')));
 }));
@@ -805,4 +808,91 @@ test('an active duplicator never doubles the welcome pack but does double a work
   await a.seed({coins:{balance:0}});a.rpgState().inv.booster=1;assert.equal(a.useBooster(),true);await a.persist();
   assert.equal(await a.claimWelcomePack(1),true);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.ledger.find(t=>t.kind==='welcome').amount,5);
   assert.equal(a.addCoins(1,'Tarea con evidencia',true,{kind:'completion'}),2);assert.equal(a.state.coins.balance,7);
+}));
+
+function calendarFixture(a,w){
+  const session={email:'player@example.com',token:'calendar-token',expiry:Date.now()+3600000,accounts:{'player@example.com':{id:'calendar-1',events:{}}}};
+  a.setCalendar(session);w.localStorage.setItem('bitacora_calendar_v1',JSON.stringify(session));return session;
+}
+function calendarFetch(w,handler){
+  const calls=[];w.fetch=async(url,options={})=>{const call={url,method:options.method||'GET',body:options.body?JSON.parse(options.body):null,auth:options.headers?.Authorization};calls.push(call);const value=handler?await handler(call):undefined;return value||new Response(JSON.stringify({id:call.body?.id||'calendar-1'}),{status:200,headers:{'Content-Type':'application/json'}});};return calls;
+}
+
+test('Calendar pre-schedules break, session, idle and task limits with zero-minute native reminders',()=>fixture(async({a,w})=>{
+  const now=Date.parse('2026-11-28T14:00:00-04:00');a.setNow(()=>now);
+  await a.seed({coins:{balance:5,breakUntil:now+180000},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});
+  let desired=a.calendarDesired();assert.equal(desired.break.at,now+180000);assert.equal(desired.thinking.at,now+780000);
+  assert.equal(desired.session.at,now+3600000);assert.deepEqual(plain(desired.break.body.reminders),{useDefault:false,overrides:[{method:'popup',minutes:0}]});
+  a.state.coins.breakUntil=0;a.state.tracking={status:'task',taskId:'t',taskDs:a.todayStr(),startTime:now,targetLimit:600,autoStartEnabled:false};
+  a.state.timeLog[a.todayStr()]={tasks:{t:120}};desired=a.calendarDesired();assert.equal(desired['running-task'].at,now+480000);assert.equal(desired['task-grace'].at,now+1080000);
+  a.state.tracking.status='thinking';assert.equal(a.calendarDesired()['running-task'],undefined);
+}));
+
+test('Calendar creates once, confirms only success, updates one ID and cancels future removed alarms',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();await a.seed({coins:{balance:5,breakUntil:now+180000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();assert.match(a.calendarStatus(),/^✓/);assert.equal(calls.length,1);const id=calls[0].body.id;
+  assert.match(id,/^[a-v0-9]{5,1024}$/);assert.equal(calls[0].auth,'Bearer calendar-token');
+  await a.syncCalendarAlarms();assert.equal(calls.length,1);
+  a.state.coins.breakUntil=now+600000;await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'PUT');assert.equal(calls.at(-1).body.id,id);
+  a.state.coins.breakUntil=0;await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'DELETE');assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,0);
+}));
+
+test('Calendar ambiguous insert retries same ID and replaces conflicting event instead of duplicating',()=>fixture(async({a,w})=>{
+  await a.seed({coins:{breakUntil:a.nowMs()+180000}});calendarFixture(a,w);
+  let failed=false;const calls=calendarFetch(w,call=>{if(call.method==='POST'&&!failed){failed=true;throw new Error('Network lost after server saved');}if(call.method==='POST')return new Response('{}',{status:409});});
+  await a.syncCalendarAlarms();assert.doesNotMatch(a.calendarStatus(),/^✓/);const id=calls[0].body.id;
+  await a.syncCalendarAlarms();assert.equal(calls[1].body.id,id);assert.equal(calls[2].method,'PUT');assert.equal(calls[2].body.id,id);assert.match(a.calendarStatus(),/^✓/);
+}));
+
+test('Calendar expired authorization does not claim success or open a popup automatically',()=>fixture(async({a,w})=>{
+  await a.seed({coins:{breakUntil:a.nowMs()+180000}});calendarFixture(a,w);const calls=calendarFetch(w,()=>new Response('{}',{status:401}));
+  await a.syncCalendarAlarms();assert.equal(calls.length,1);assert.equal(a.calendar.expiry,0);assert.match(a.calendarStatus(),/caducó/);
+  await a.syncCalendarAlarms();assert.equal(calls.length,1);assert.doesNotMatch(a.calendarStatus(),/^✓/);
+}));
+
+test('Calendar retains failed cancellations for retry and avoids immediate deletion after an alarm',()=>fixture(async({a,w})=>{
+  let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();now+=180001;a.state.coins.breakUntil=0;await a.syncCalendarAlarms();assert.equal(calls.length,1);
+  now+=86400000;let fail=true;calendarFetch(w,()=>fail?new Response('{}',{status:503}):new Response(null,{status:204}));
+  await a.syncCalendarAlarms();assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,1);assert.doesNotMatch(a.calendarStatus(),/^✓/);
+  fail=false;await a.syncCalendarAlarms();assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,0);
+}));
+
+test('Calendar creates a dedicated calendar and keeps tokens out of backups',()=>fixture(async({a,w})=>{
+  await a.seed({coins:{breakUntil:a.nowMs()+180000}});const session=calendarFixture(a,w);session.accounts[session.email].id='';a.setCalendar(session);w.localStorage.setItem('bitacora_calendar_v1',JSON.stringify(session));
+  const calls=calendarFetch(w);await a.syncCalendarAlarms();assert.equal(calls[0].url,'https://www.googleapis.com/calendar/v3/calendars');assert.equal(calls[0].body.summary,'Bitácora — Avisos');
+  assert.equal(calls[1].method,'POST');const backup=JSON.stringify(await a.buildMasterBackupJSON());assert.ok(!backup.includes('calendar-token'));assert.ok(!backup.includes('player@example.com'));
+}));
+
+test('Calendar schedules future dated tasks, 30 days of habits, and removes completed task notices',()=>fixture(async({a,w})=>{
+  const now=Date.parse('2026-11-28T10:00:00-04:00');a.setNow(()=>now);const ds=a.todayStr(),future=a.addDays(ds,60);
+  await a.seed({habits:[{id:'h',text:'Lectura',createdAt:ds,time:'23:00'}],oneoff:[{id:'once',text:'Trámite',date:future}],reminders:{[future+'|once']:'12:00'}});
+  let desired=a.calendarDesired();assert.equal(Object.keys(desired).filter(k=>k.startsWith('reminder:')&&k.endsWith(':h')).length,30);
+  assert.ok(desired['reminder:'+future+':once']);assert.equal(desired['reminder:'+future+':once'].body.reminders.overrides.length,5);
+  a.state.log[future]={once:true};assert.equal(a.calendarDesired()['reminder:'+future+':once'],undefined);
+}));
+
+test('Calendar follow preserves all countdown stages and never schedules unselected subtasks',()=>fixture(async({a,w})=>{
+  const {ds,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','15');
+  let desired=a.calendarDesired(),prefix='follow:'+ds+':'+key;
+  assert.ok(desired[prefix]);assert.equal(desired[prefix].body.reminders.overrides.length,5);
+  for(const minute of [3,2,1])assert.ok(desired[prefix+':near:'+minute]);assert.ok(desired[prefix+':end']);
+  assert.ok(!Object.keys(desired).some(k=>k.includes('undefined')));
+  a.selectFollowEntry(key,false);desired=a.calendarDesired();assert.ok(!Object.keys(desired).some(k=>k.startsWith(prefix)));
+}));
+
+test('Calendar authorizes from first click, checks scope and isolates Google accounts',()=>fixture(async({a,w})=>{
+  await a.seed();let config,requests=0;w.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:value=>{config=value;return {requestAccessToken(){requests++;}};}}}};
+  const session=calendarFixture(a,w);session.expiry=0;w.localStorage.setItem('bitacora_calendar_v1',JSON.stringify(session));a.setCalendar(session);
+  w.fetch=async()=>new Response(JSON.stringify({email:'second@example.com'}),{status:200});
+  a.connectCalendar();a.connectCalendar();assert.equal(requests,1);assert.match(config.scope,/calendar.app.created/);
+  await config.callback({access_token:'new-calendar-token',expires_in:3600});assert.equal(a.calendar.email,'second@example.com');assert.equal(a.calendar.accounts['second@example.com'].id,'');assert.equal(a.calendar.accounts['player@example.com'].id,'calendar-1');
+}));
+
+test('Calendar inserts every new deadline independently and keeps its own server receipt',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();await a.seed({coins:{breakUntil:now+180000},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();assert.equal(calls.length,3);assert.equal(new Set(calls.map(c=>c.body.id)).size,3);
+  const records=a.calendar.accounts['player@example.com'].events;
+  for(const key of Object.keys(records))assert.equal(records[key].id,a.calendarEventId(key+':'+records[key].at));
+  await a.syncCalendarAlarms();assert.equal(calls.length,3);
 }));

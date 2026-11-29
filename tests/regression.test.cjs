@@ -553,3 +553,26 @@ test('scheduled parent with forty subtasks costs five once, while a completion n
   await seedFollowPage(page);await page.evaluate(()=>{const ds=appTest.followToday();appTest.saveFollowPlan('task:ft','11:00','');appTest.markDone(ds,'ft');window.followClock=appTest.followTimeAt(appTest.addDays(ds,1),'00:01');appTest.settleFollowDays();});
   assert.equal(await page.evaluate(()=>appTest.state.coins.balance),20);assert.equal(await page.evaluate(()=>appTest.dbGet(appTest.todayStr()+'_ft')),null);
 }));
+
+test('Calendar connects on first tap and confirms native break alarms without opening an event editor',async()=>withPage(async(page,context)=>{
+  const events=[];
+  await context.route('https://www.googleapis.com/calendar/v3/**',async route=>{
+    const request=route.request(),body=request.postDataJSON();
+    if(request.url().endsWith('/calendars'))return route.fulfill({contentType:'application/json',body:JSON.stringify({id:'bitacora-calendar'})});
+    events.push({method:request.method(),body});
+    return route.fulfill({status:request.method()==='DELETE'?204:200,contentType:'application/json',body:request.method()==='DELETE'?'':JSON.stringify({id:body.id})});
+  });
+  await installBrowserGoogleMock(page,context);
+  await page.evaluate(async()=>{const now=appTest.nowMs();await appTest.seed({coins:{balance:5},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});window.openedCalendarEditors=0;window.open=()=>{window.openedCalendarEditors++;};});
+  await page.locator('#calendarAlarmConnect').click();
+  assert.equal(await page.evaluate(()=>window.googleRequests.length),1);assert.equal(await page.evaluate(()=>window.googleRequests[0].userGesture),true);
+  await page.evaluate(()=>window.googleConfigs[0].callback({access_token:'calendar-browser-token',expires_in:3600}));
+  await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
+  await page.locator('#coinBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
+  const free=events.find(e=>e.body?.summary?.includes('Terminó tu tiempo libre'));assert.ok(free);assert.deepEqual(free.body.reminders,{useDefault:false,overrides:[{method:'popup',minutes:0}]});
+  assert.equal(await page.evaluate(()=>window.openedCalendarEditors),0);
+  const n=events.length;await page.locator('#calendarAlarmConnect').click();await page.waitForTimeout(300);assert.equal(events.length,n);
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
+  assert.equal(events.length,n);await page.waitForFunction(()=>document.querySelector('#coinCount').textContent==='4');
+}));
