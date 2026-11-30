@@ -4263,12 +4263,15 @@ function defaultState(){
       var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
       add('running-task','Fin del tiempo de tu tarea',tr.startTime+(tr.targetLimit-base)*1000);
     }
-    var ds=todayStr();getTasksForDate(ds).forEach(function(t){
+    [todayStr(),addDays(todayStr(),1)].forEach(function(ds){getTasksForDate(ds).forEach(function(t){
       if(getStatus(ds,t.id)==='done')return;
       var follow=state.follow&&state.follow.enabled&&state.follow.days&&state.follow.days[ds];
       if(follow&&Object.values(follow.entries||{}).some(function(e){return e.selected&&e.taskId===t.id&&e.time;}))return;
-      add('reminder:'+ds+':'+t.id,t.text,calendarAt(ds,getReminder(ds,t.id)));
-    });
+      var at=calendarAt(ds,getReminder(ds,t.id));add('reminder:'+ds+':'+t.id,t.text,at);
+      var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
+      if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
+        add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,at+(limit-spent)*1000);
+    });});
     if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){if(ds<todayStr())return;Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
       if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
       var key='follow:'+ds+':'+e.key,at=calendarAt(ds,e.time);add(key,e.text,at);

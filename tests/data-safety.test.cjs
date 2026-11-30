@@ -933,3 +933,11 @@ test('optional Android auto handoff uses the purchase gesture once and cannot ru
   a.useCoin();assert.equal(requests.length,1);assert.equal(a.state.coins.balance,4);
   a.state.coins.breakUntil=now+600000;activation.isActive=false;assert.equal(a.maybeOpenNativeTimer('break'),false);assert.equal(requests.length,1);
 }));
+
+test('short reminders and planned finishes also work across midnight',()=>fixture(async({a})=>{
+  const ds=a.todayStr(),tomorrow=a.addDays(ds,1),now=a.calendarAt(ds,'23:50');a.setNow(()=>now);
+  await a.seed({oneoff:[{id:'night',text:'Tarea de madrugada',date:tomorrow}],reminders:{[tomorrow+'|night']:'00:05'},timeLog:{[tomorrow]:{tasks:{night:0},taskLimits:{night:300}}}});
+  const entries=a.nativeTimerDesired();assert.equal(entries.find(e=>e.key==='reminder:'+tomorrow+':night').at,now+900000);
+  assert.equal(entries.find(e=>e.key==='planned-end:'+tomorrow+':night').at,now+1200000);
+  assert.equal(a.calendarDesired()['reminder:'+tomorrow+':night'],undefined);
+}));
