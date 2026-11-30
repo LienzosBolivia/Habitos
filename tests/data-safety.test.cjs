@@ -908,11 +908,14 @@ test('a Calendar event already saved in advance stays in Calendar when fewer tha
   await a.syncCalendarAlarms();assert.equal(calls.length,1);
 }));
 
-test('native clock handoff uses an absolute deadline, encoded label and no false confirmation',()=>fixture(async({a,w})=>{
+test('direct Clock intent encodes remaining seconds and label without requiring a companion package',()=>fixture(async({a,w})=>{
   const now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});
   const entry=a.nativeTimerDesired().find(e=>e.key==='break');entry.label='Pase & descanso #1';const uri=a.nativeTimerIntent(entry);
-  assert.match(uri,/scheme=bitacora-timer/);assert.match(uri,/package=com.lienzosbolivia.bitacoratimer/);assert.ok(Math.abs(Number(new URL(uri.split('#')[0]).searchParams.get('at'))-(Date.now()+entry.at-a.nowMs()))<1000);assert.ok(uri.includes(encodeURIComponent(entry.label)));
-  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/no puede confirmarlo ni cancelarlo/);assert.ok(!box.textContent.includes('activado correctamente'));
+  assert.match(uri,/^intent:#Intent;action=android.intent.action.SET_TIMER;/);assert.ok(!uri.includes('package='));assert.ok(!uri.includes('bitacora-timer;'));
+  assert.match(uri,/i.android.intent.extra.alarm.LENGTH=180;/);assert.match(uri,/B.android.intent.extra.alarm.SKIP_UI=true;/);assert.ok(uri.includes(encodeURIComponent(entry.label)));
+  a.setNow(()=>now+45000);assert.match(a.nativeTimerIntent(entry),/LENGTH=135;/);
+  a.setNow(()=>entry.at);assert.equal(a.nativeTimerIntent(entry),null);a.setNow(()=>now);
+  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/no puede confirmar ni cancelar/);assert.ok(!box.textContent.includes('activado correctamente'));
 }));
 
 test('native timer cancellation remains visible and acknowledging it never changes coins',()=>fixture(async({a,w})=>{
@@ -940,4 +943,12 @@ test('short reminders and planned finishes also work across midnight',()=>fixtur
   const entries=a.nativeTimerDesired();assert.equal(entries.find(e=>e.key==='reminder:'+tomorrow+':night').at,now+900000);
   assert.equal(entries.find(e=>e.key==='planned-end:'+tomorrow+':night').at,now+1200000);
   assert.equal(a.calendarDesired()['reminder:'+tomorrow+':night'],undefined);
+}));
+
+test('ten-second direct test launches from its button without opting into auto mode and ignores double taps',()=>fixture(async({a,w})=>{
+  let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{balance:9}});
+  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});Object.defineProperty(w.navigator,'userActivation',{value:{isActive:true}});
+  const sent=[];a.setNativeLaunch(uri=>sent.push(uri));a.testNativeTimer();assert.equal(sent.length,1);assert.match(sent[0],/LENGTH=10;/);assert.equal(a.state.coins.balance,9);
+  const first=a.nativeTimers.testAt;a.testNativeTimer();assert.equal(sent.length,1);assert.equal(a.nativeTimers.testAt,first);
+  now+=11000;a.testNativeTimer();assert.equal(sent.length,2);assert.equal(a.state.coins.balance,9);
 }));

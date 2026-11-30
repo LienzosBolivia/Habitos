@@ -2058,7 +2058,7 @@
     if (want) startTrainSound(); else stopTrainSound();
   }
 
-  /* Los avisos se entregan exclusivamente mediante Google Calendar. */
+  /* Calendar para horarios lejanos; enlace a Reloj para tiempos cortos. */
   function alarmState(){if(!state.alarm)state.alarm={fired:{}};if(!state.alarm.fired)state.alarm.fired={};return state.alarm;}
   function playNotifAudio(){} /* Compatibilidad: ninguna alarma depende del navegador. */
   function fireDeadlineAlarm(key,title){
@@ -4281,8 +4281,14 @@ function defaultState(){
     return list.sort(function(a,b){return a.at-b.at;});
   }
   function nativeTimerIntent(entry){
+    var seconds=Math.ceil((entry.at-nowMs())/1000);
+    if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
     var fallback=new URL(location.href);fallback.hash='timer-help';
-    return 'intent://timer?at='+Math.round(Date.now()+entry.at-nowMs())+'&id='+entry.id+'&label='+encodeURIComponent(entry.label)+'#Intent;scheme=bitacora-timer;package=com.lienzosbolivia.bitacoratimer;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+    /* Intent sin URI de datos ni paquete fijo: Android elige el Reloj compatible. */
+    return 'intent:#Intent;action=android.intent.action.SET_TIMER;category=android.intent.category.DEFAULT;'
+      +'i.android.intent.extra.alarm.LENGTH='+seconds+';'
+      +'S.android.intent.extra.alarm.MESSAGE='+encodeURIComponent('Bitácora · '+entry.label)+';'
+      +'B.android.intent.extra.alarm.SKIP_UI=true;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
   }
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
@@ -4293,17 +4299,21 @@ function defaultState(){
     box.hidden=!entries.length&&!stale.length;
     if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
       var title=document.createElement('strong');title.textContent='⏱ Tiempos cortos · Reloj del celular';box.appendChild(title);
-      var help=document.createElement('p');help.textContent=(location.hash==='#timer-help'?'No se pudo abrir el puente Android. Instálalo con el enlace de abajo o configura Reloj manualmente. ':'')+'Activa cada temporizador y verifica que esté corriendo en Reloj. Bitácora no puede confirmarlo ni cancelarlo por ti.';box.appendChild(help);
+      var help=document.createElement('p');help.textContent=(location.hash==='#timer-help'?'El enlace directo no pudo abrir Reloj. Configura el temporizador manualmente con el tiempo restante. ':'')+'Prueba el enlace directo y verifica que el temporizador quede contando en Reloj. No requiere instalar el puente, pero Chrome o tu Reloj pueden rechazarlo. Bitácora no puede confirmar ni cancelar el temporizador por ti.';box.appendChild(help);
       entries.forEach(function(e){
         var row=document.createElement('div');row.className='native-timer-row';
         var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
-        var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Solicitud enviada · revisar Reloj':'Activar en Reloj (Android)';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
-        link.addEventListener('click',function(){nativeTimerData.sent[e.id]={at:e.at,label:e.label};saveNativeTimers();nativeTimerRows='';});row.appendChild(link);
+        var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Reintentar enlace a Reloj':'Abrir Reloj directamente (Android)';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
+        link.addEventListener('click',function(event){
+          var uri=nativeTimerIntent(e);
+          if(!uri){event.preventDefault();showToast('Este plazo ya terminó.');return;}
+          if(nativeTimerData.sent[e.id]&&!window.confirm('Comprueba primero Reloj: reintentar podría crear otro temporizador. ¿Quieres volver a enviar la solicitud?')){event.preventDefault();return;}
+          link.href=uri;nativeTimerData.sent[e.id]={at:e.at,label:e.label};saveNativeTimers();nativeTimerRows='';
+        });row.appendChild(link);
         var copy=document.createElement('button');copy.className='btn-secondary';copy.textContent='Copiar tiempo';copy.type='button';copy.onclick=function(){copyNativeTimer(e.id);};row.appendChild(copy);box.appendChild(row);
       });
       stale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
-      var install=document.createElement('a');install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk';install.textContent='Instalar puente Android (una vez)';box.appendChild(install);
-      var manual=document.createElement('p');manual.textContent='Sin el puente: abre Reloj → Temporizador y usa el tiempo restante que aparece aquí. No hace falta conectar Google para estos tiempos.';box.appendChild(manual);
+      var manual=document.createElement('p');manual.textContent='Si el enlace no funciona: abre Reloj → Temporizador y usa el tiempo restante que aparece aquí. No hace falta conectar Google para estos tiempos.';box.appendChild(manual);
     }
     entries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
   }
@@ -4316,16 +4326,27 @@ function defaultState(){
   function toggleNativeAuto(){
     nativeTimerData.autoLaunch=!nativeTimerData.autoLaunch;saveNativeTimers();
     document.querySelectorAll('[data-action="native-auto"]').forEach(function(b){b.setAttribute('aria-pressed',String(!!nativeTimerData.autoLaunch));b.textContent='Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no');});
-    showToast(nativeTimerData.autoLaunch?'Instala primero el puente. Los tiempos cortos que actives con un toque se enviarán a Reloj.':'Temporizadores manuales: usa Activar en Reloj en la tarjeta.');
+    showToast(nativeTimerData.autoLaunch?'Se intentará abrir Reloj directamente al activar un tiempo corto. Verifica que el temporizador quede contando; el enlace puede ser rechazado.':'Envío automático desactivado: usa Abrir Reloj directamente en la tarjeta.');
   }
   function launchNativeTimer(url){location.assign(url);}
   function maybeOpenNativeTimer(key){
     if(!nativeTimerData.autoLaunch||!/Android/i.test(navigator.userAgent)||!navigator.userActivation||!navigator.userActivation.isActive)return false;
     var entry=nativeTimerDesired().find(function(e){return e.key===key;});if(!entry||nativeTimerData.sent[entry.id])return false;
     nativeTimerData.sent[entry.id]={at:entry.at,label:entry.label};saveNativeTimers();nativeTimerRows='';
-    launchNativeTimer(nativeTimerIntent(entry));return true;
+    var uri=nativeTimerIntent(entry);if(!uri)return false;
+    launchNativeTimer(uri);return true;
   }
-  function testNativeTimer(){nativeTimerData.testAt=nowMs()+180000;saveNativeTimers();nativeTimerRows='';updateNativeTimers();showToast('Prueba preparada: pulsa Activar en Reloj y verifica el temporizador.');}
+  function testNativeTimer(){
+    var previous=nativeTimerDesired().find(function(e){return e.key==='native-test';});
+    if(previous&&nativeTimerData.sent[previous.id]){showToast('La prueba ya se envió. Comprueba Reloj antes de repetirla; no se creó otro temporizador.');return;}
+    if(!previous)nativeTimerData.testAt=nowMs()+10000;
+    saveNativeTimers();nativeTimerRows='';updateNativeTimers();
+    showToast('Prueba de 10 segundos: comprueba que Reloj inicie la cuenta regresiva. Abrir la app no confirma que haya empezado.');
+    if(/Android/i.test(navigator.userAgent)&&navigator.userActivation&&navigator.userActivation.isActive){
+      var entry=nativeTimerDesired().find(function(e){return e.key==='native-test';});
+      if(entry){nativeTimerData.sent[entry.id]={at:entry.at,label:entry.label};saveNativeTimers();launchNativeTimer(nativeTimerIntent(entry));}
+    }
+  }
 
   /* ===================== Avisos externos: Google Calendar ===================== */
   var CAL_SCOPE='https://www.googleapis.com/auth/calendar.app.created';
@@ -5883,7 +5904,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">⏱ Probar temporizador del celular (3 min)</button> <button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button> <a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk">Instalar puente Android</a> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Tiempos de hasta 30 minutos: activa el temporizador de Reloj desde la tarjeta. Requiere instalar el puente Android una vez o configurar Reloj manualmente. Horarios con al menos 30 minutos de margen: Calendar, sin garantía de entrega exacta. No hay avisos repetidos cada 10 minutos. Comprueba siempre el sonido del celular.</p></section>' +
+      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">⏱ Probar enlace directo (10 s)</button> <button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Tiempos cortos: enlace directo a Reloj, sin instalar nada adicional. Puede ser rechazado por Chrome o por tu Reloj: comprueba que quede contando; si no, configúralo manualmente. Horarios con al menos 30 minutos de margen: Calendar, sin garantía de entrega exacta. No hay avisos repetidos cada 10 minutos. Comprueba siempre el sonido del celular.</p></section>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +

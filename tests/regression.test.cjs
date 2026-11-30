@@ -571,7 +571,7 @@ test('Calendar keeps distant sessions while short breaks offer a real Clock hand
   await page.locator('#coinBtn').click();
   await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
   const free=events.find(e=>e.body?.summary?.includes('Terminó tu tiempo libre'));assert.equal(free,undefined);
-  await page.locator('#nativeTimerPanel').waitFor();const handoff=await page.locator('[data-native-request]').getAttribute('href');assert.match(handoff,/^intent:\/\/timer\?at=/);assert.match(handoff,/scheme=bitacora-timer/);assert.match(await page.locator('#nativeTimerPanel').innerText(),/Reloj → Temporizador/);
+  await page.locator('#nativeTimerPanel').waitFor();const handoff=await page.locator('[data-native-request]').getAttribute('href');assert.match(handoff,/^intent:#Intent;action=android.intent.action.SET_TIMER;/);assert.match(handoff,/i.android.intent.extra.alarm.LENGTH=/);assert.ok(!handoff.includes('package='));assert.equal(await page.locator('a[href*="bitacora-temporizador"]').count(),0);assert.match(await page.locator('#nativeTimerPanel').innerText(),/Reloj → Temporizador/);
   assert.equal(await page.evaluate(()=>window.openedCalendarEditors),0);
   const n=events.length;await page.locator('#calendarAlarmConnect').click();await page.waitForTimeout(300);assert.equal(events.length,n);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
