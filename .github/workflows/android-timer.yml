@@ -2,6 +2,7 @@ name: Compilar puente de temporizadores Android
 on:
   workflow_dispatch:
   push:
+    branches: ['main']
     paths: ['android-timer/**', '.github/workflows/android-timer.yml']
   pull_request:
     paths: ['android-timer/**', '.github/workflows/android-timer.yml']
