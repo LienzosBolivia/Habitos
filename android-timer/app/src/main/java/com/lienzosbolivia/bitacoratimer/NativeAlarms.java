@@ -33,5 +33,5 @@ final class NativeAlarms {
         catch(Exception e){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();throw e;}
         return v;
     }
-    static void cancel(Context c,String id){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();c.startService(new Intent(c,AlarmSoundService.class).setAction("stop").putExtra("id",id));}
+    static void cancel(Context c,String id){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id,7102);c.startService(new Intent(c,AlarmSoundService.class).setAction("stop").putExtra("id",id));}
 }

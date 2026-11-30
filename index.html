@@ -2055,7 +2055,7 @@
   function syncTrainAudio() {
     if (!audioCtx || !trainBuffer || !audioUnlocked) return;
     if (audioCtx.state !== "running") { audioCtx.resume().catch(function(){}); }
-    var want = !!(state && state.tracking && state.tracking.status === "task" && !breakActive() && !isTrainMuted);
+    var want = !!(state && state.tracking && state.tracking.status === "task" && !state.tracking.nativeWaiting && !breakActive() && !isTrainMuted);
     if (want) startTrainSound(); else stopTrainSound();
   }
 
@@ -2319,7 +2319,7 @@
     document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") sync(); else save(); });
     return { now: now, sync: sync, isSynced: function(){ return synced; } };
   })();
-  function nowMs(){ return TrustedClock.now(); }
+  function nowMs(){ return Number.isFinite(nativeActivationNow)?nativeActivationNow:TrustedClock.now(); }
   function nowDate(){ return new Date(TrustedClock.now()); }
 
   /* ===================== Utilidades de fecha ===================== */
@@ -2460,6 +2460,7 @@ function defaultState(){
       bitacora_needs_sync ? "Guardado en este dispositivo · pendiente de Drive" : "Guardado en este dispositivo";
   }
   function persist(){
+    if(nativeApplying)return Promise.resolve(true);
     if (!dataReady || window.isImportingBackup) return Promise.resolve(false);
     queueCalendarSync();
     queueMicrotask(updateNativeTimers);
@@ -2800,7 +2801,7 @@ function defaultState(){
 
   function flushTime(atMs){
     if (breakActive()) return; /* Un permiso de tiempo libre apaga todo el rastreo. */
-    if (!state.tracking || state.tracking.status === "inactive" || !state.tracking.startTime) return;
+    if (!state.tracking || state.tracking.nativeWaiting || state.tracking.status === "inactive" || !state.tracking.startTime) return;
     var now = atMs || nowMs();
 
     /* --- CORTE DE MEDIANOCHE --- */
@@ -3222,15 +3223,17 @@ function defaultState(){
     persist();updateCoinBar();renderActiveTab();showToast("⚡ Monedas de trabajo ×2 durante 30 minutos. El tiempo de tus tareas sigue igual.");return true;
   }
   function useCondenser(){return useBooster();} /* Compatibilidad con enlaces de versiones anteriores. */
-  function useRpgItem(kind){
+  function useRpgItem(kind,confirmedAnswer){
+    if(nativeBlocked())return false;
     if(kind==="booster")return useBooster();
     var r=rpgState();
     if(["scroll","game","social"].indexOf(kind)<0||r.inv[kind]<=0)return false;
     if(!state.tracking||state.tracking.status==="inactive"){showToast("El sistema ya está apagado. Tu pase permanece en el inventario.");return false;}
     if(breakActive()){showToast("Ya tienes tiempo libre activo. No se gastó otro pase.");return false;}
     var questions={scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
-    var answer=prompt(questions[kind]);if(answer===null)return false;
+    var answer=nativeApplying?confirmedAnswer:prompt(questions[kind]);if(answer===null)return false;
     answer=String(answer).trim().slice(0,80);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
+    if(beginNativeRequest({kind:"item",item:kind,answer:answer},600,SHOP_ITEMS[kind].name))return false;
     flushTime();
     var tr=state.tracking,c=coinState(),at=nowMs();
     tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=null;
@@ -3415,6 +3418,7 @@ function defaultState(){
     }
   }
   function useCoin(){
+    if(nativeBlocked())return;
     if (!state.tracking || state.tracking.status === "inactive"){
       showToast("El sistema ya está apagado: no necesitas moneda.");
       return;
@@ -3432,6 +3436,7 @@ function defaultState(){
       showToast("Sin monedas. 30 min de tareas = 1 moneda; proyecto = " + COIN_PROJECT_REWARD + ".");
       return;
     }
+    if(beginNativeRequest({kind:"coin"},COIN_BREAK_SEC,"Descanso de 3 minutos"))return;
     flushTime(); /* guarda lo trabajado hasta ahora */
     state.tracking.status       = "thinking";
     state.tracking.taskId       = null;
@@ -3511,9 +3516,10 @@ function defaultState(){
   }
 
   /* Pide las horas de la sesión (máx. 24) y arranca la cuenta regresiva. Sin vuelta atrás. */
-  function startSessionWithTimer(){
+  function startSessionWithTimer(confirmedHours){
+    if(nativeBlocked())return;
     if (breakActive()){showToast("El sistema está apagado durante tu tiempo libre.");return;}
-    var raw = prompt("⏳ ¿Cuántas horas durará esta sesión? (máximo 24)\n\nCuando se acabe el tiempo el sistema se apagará solo. No se puede apagar antes.");
+    var raw = nativeApplying?String(confirmedHours):prompt("⏳ ¿Cuántas horas durará esta sesión? (máximo 24)\n\nCuando se acabe el tiempo el sistema se apagará solo. No se puede apagar antes.");
     if (raw === null) return;
     var hours = parseFloat(String(raw).replace(",", "."));
     if (isNaN(hours) || hours <= 0){
@@ -3524,6 +3530,7 @@ function defaultState(){
       showToast("El máximo es 24 horas.");
       return;
     }
+    if(beginNativeRequest({kind:"session",hours:hours},Math.round(hours*3600),"Sesión de enfoque"))return;
     prepareRpgSession();
     var now = nowMs();
     state.tracking.status       = "thinking";
@@ -3570,6 +3577,7 @@ function defaultState(){
   }
 
   function playTask(ds, id, subId, presetSecs){
+    if(nativeBlocked())return;
     if (breakActive()){ showToast("🪙 Estás en descompresión. Esperá a que termine para empezar."); return; }
     var log = state.timeLog[ds];
     var elapsed = 0;
@@ -3586,10 +3594,10 @@ function defaultState(){
       }
     }
 
-    var targetSecs = existingLimit;
+    var targetSecs = nativeApplying?nativeApplying.target:existingLimit;
 
     /* PREGUNTAMOS SI: no hay límite previo, O el tiempo actual ya superó el límite (quiere un nuevo tiempo tras desmarcar) */
-    if (!existingLimit || elapsed >= existingLimit) {
+    if (!nativeApplying&&(!existingLimit || elapsed >= existingLimit)) {
       if (presetSecs) {
         /* Modo ruleta: tiempo base fijo, sin preguntar (se suma a lo ya trabajado) */
         targetSecs = Math.round(elapsed) + presetSecs;
@@ -3600,6 +3608,7 @@ function defaultState(){
         targetSecs = (mins > 0 && !isNaN(mins)) ? Math.round(mins * 60) : null;
       }
       
+      if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque"))return;
       if (targetSecs) {
         if (!state.timeLog[ds]) state.timeLog[ds] = { thinking: 0, tasks: {}, subtasks: {} };
         var l = state.timeLog[ds];
@@ -3617,6 +3626,12 @@ function defaultState(){
       }
     }
 
+    if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque"))return;
+    if(nativeApplying){
+      if(!state.timeLog[ds])state.timeLog[ds]={thinking:0,tasks:{},subtasks:{}};
+      var limits=state.timeLog[ds][subId?'subtaskLimits':'taskLimits']||(state.timeLog[ds][subId?'subtaskLimits':'taskLimits']={});
+      if(targetSecs)limits[subId||id]=targetSecs;else delete limits[subId||id];
+    }
     /* Registramos el auto-inicio manual para que la Fase 1 no lo ataque después */
     if (!state.timeLog[ds]) state.timeLog[ds] = { thinking: 0, tasks: {}, subtasks: {} };
     if (!state.timeLog[ds].autoStarts) state.timeLog[ds].autoStarts = {};
@@ -3740,6 +3755,7 @@ function defaultState(){
   /* Refresca los cronómetros visibles y ejecuta viajes en el tiempo */
   function updateLiveTimers(){
     if (!state || window.isImportingBackup) return; /* Bloqueo de seguridad durante restauraciones */
+    if(nativeWaiting()&&!nativeApplying){reconcileNativeAcrossTabs();updateNativeTimers();return;}
     settleFollowDays();
     checkDeadlineAlarms();
     tickCoins();
@@ -3780,6 +3796,7 @@ function defaultState(){
       if (tnow.getTime() >= autoStartMs){
         state.tracking.lastAutoStartDs = tToday; /* una sola vez por día */
         if (tnow.getTime() < autoEndMs){
+          if(beginNativeRequest({kind:'session',hours:(autoEndMs-nowMs())/3600000,autoDay:tToday},Math.max(1,Math.round((autoEndMs-nowMs())/1000)),"Sesión automática"))return;
           prepareRpgSession();
           /* Arranca con la hora real de las 6:00 aunque la app se abra más tarde */
           state.tracking.status        = "thinking";
@@ -3825,6 +3842,7 @@ function defaultState(){
           /* ...y no se ha auto-iniciado hoy, ni está corriendo ahora mismo */
           if (!alreadyAuto && !isRunning) {
 
+            if(beginNativeRequest({kind:'task',ds:today,id:t.id,subId:null,target:((state.timeLog[today]||{}).taskLimits||{})[t.id]||null},Math.max(0,((((state.timeLog[today]||{}).taskLimits||{})[t.id]||0)-(((state.timeLog[today]||{}).tasks||{})[t.id]||0))),t.text))return;
             /* Guardamos la tarea que estuviera corriendo, si la hay */
             if (state.tracking && state.tracking.status !== "inactive") flushTime();
 
@@ -4248,6 +4266,130 @@ function defaultState(){
     toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 2400);
   }
 
+  /* ===================== Inicio confirmado por Android ===================== */
+  var nativeActivationNow=null,nativeApplying=null,nativeCommitBusy=false,nativeDispatching=false;
+  var NATIVE_PENDING_KEY='bitacora_native_pending_v2';
+  var nativeRequest=(function(){try{var p=JSON.parse(localStorage.getItem(NATIVE_PENDING_KEY)||'null');if(p&&/^[a-f0-9]{32}$/.test(p.nonce)&&Number.isInteger(p.seconds)&&p.seconds>=0&&p.seconds<=86400&&p.action&&['coin','item','task','follow','session','custom','test'].indexOf(p.action.kind)>=0)return p;}catch(e){}return null;})();
+  function isNativeAndroid(){return /Android/i.test(navigator.userAgent);}
+  function nativeWaiting(){return !!(nativeRequest&&state&&state.nativePendingNonce===nativeRequest.nonce);}
+  function nativeBlocked(){if(!nativeApplying&&nativeWaiting()){showToast('Esperando la activación en Android.');return true;}return false;}
+  function saveNativeRequest(){if(nativeRequest)localStorage.setItem(NATIVE_PENDING_KEY,JSON.stringify(nativeRequest));else localStorage.removeItem(NATIVE_PENDING_KEY);}
+  function activationUri(p,op){
+    var fallback=new URL(location.href);fallback.hash='timer-help';
+    return 'intent://timer?id='+p.nonce+'&seconds='+p.seconds+'&label='+encodeURIComponent(p.label)+'&op='+(op||'start')+'#Intent;scheme=bitacora-alarm;package=com.lienzosbolivia.bitacoraalarms;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+  }
+  function nativeCanNavigate(){return isNativeAndroid()&&navigator.userActivation&&navigator.userActivation.isActive&&!document.hidden;}
+  function dispatchNativeRequest(){
+    if(nativeWaiting()&&nativeRequest.ack){handleNativeReturn();return false;}
+    if(!nativeWaiting()||!nativeRequest.ready||nativeDispatching||!nativeCanNavigate())return false;
+    nativeDispatching=true;var p=nativeRequest;p.dispatchedAt=Date.now();saveNativeRequest();
+    launchNativeTimer(activationUri(p));setTimeout(function(){nativeDispatching=false;},2000);return true;
+  }
+  function beginNativeRequest(action,seconds,label){
+    if(nativeApplying||!isNativeAndroid())return false;
+    if(nativeBlocked())return true;
+    seconds=Math.round(seconds);if(!Number.isInteger(seconds)||seconds<0||seconds>86400){showToast('El temporizador admite hasta 24 horas.');return true;}
+    if(window.isImportingBackup||!dataReady)return true;
+    try{
+      var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);var nonce=Array.from(bytes).map(function(x){return x.toString(16).padStart(2,'0');}).join('');
+      var freeze=action.kind!=='custom'&&action.kind!=='test';if(freeze)flushTime();
+      nativeRequest={nonce:nonce,seconds:seconds,label:String(label).slice(0,120),action:action,freeze:freeze,createdAt:Date.now(),previous:JSON.parse(JSON.stringify(state.tracking)),ready:false};
+      saveNativeRequest();state.nativePendingNonce=nonce;
+      if(freeze){state.tracking.nativeWaiting=nonce;state.tracking.startTime=null;}
+      persist().then(function(ok){
+        if(!nativeRequest||nativeRequest.nonce!==nonce)return;
+        if(!ok){cancelNativeRequest(false);showToast('No se pudo guardar. No se gastó ninguna moneda.');return;}
+        nativeRequest.ready=true;saveNativeRequest();dispatchNativeRequest();updateNativeTimers();
+      });
+      renderActiveTab();updateNativeTimers();syncTrainAudio();return true;
+    }catch(e){showToast('No se pudo preparar el temporizador. Tus monedas se conservan.');return true;}
+  }
+  async function cancelNativeRequest(openAndroid){
+    var p=nativeRequest;if(!p)return;
+    if(state.nativePendingNonce===p.nonce){
+      delete state.nativePendingNonce;
+      if(p.freeze&&state.tracking.nativeWaiting===p.nonce){state.tracking=p.previous;if(state.tracking.status!=='inactive')state.tracking.startTime=nowMs();}
+    }
+    nativeRequest=null;saveNativeRequest();nativeDispatching=false;await persist();renderActiveTab();updateNativeTimers();
+    if(openAndroid&&nativeCanNavigate())launchNativeTimer(activationUri(p,'cancel'));
+  }
+  async function receiveNativeAck(nonce,started,ends){
+    if(nativeCommitBusy||!dataReady||!nativeWaiting()||nonce!==nativeRequest.nonce)return false;
+    var p=nativeRequest,expected=p.seconds*1000;
+    if(!Number.isFinite(started)||!Number.isFinite(ends)||started<p.createdAt-30000||started>Date.now()+5000||started<Date.now()-86400000||(expected===0?ends!==0:Math.abs(ends-started-expected)>1000))return false;
+    nativeCommitBusy=true;
+    try{
+      p.ack={started:started,ends:ends};saveNativeRequest();
+      if(!state.nativeApplied)state.nativeApplied={};
+      if(!state.nativeApplied[nonce]){
+        if(p.freeze&&state.tracking.nativeWaiting!==nonce)return false;
+        var offset=nowMs()-Date.now();nativeActivationNow=started+offset;nativeApplying=p.action;
+        if(p.freeze){delete state.tracking.nativeWaiting;state.tracking.startTime=null;}
+        if(p.action.kind==='coin')useCoin();
+        else if(p.action.kind==='item')useRpgItem(p.action.item,p.action.answer);
+        else if(p.action.kind==='task')playTask(p.action.ds,p.action.id,p.action.subId,p.action.target);
+        else if(p.action.kind==='session'){startSessionWithTimer(p.action.hours);if(p.action.autoDay)state.tracking.lastAutoStartDs=p.action.autoDay;}
+        else if(p.action.kind==='follow'){
+          var day=state.follow&&state.follow.days[p.action.ds],entry=day&&day.entries[p.action.key];if(entry)startFollowEntry(p.action.ds,entry);
+        }
+        state.nativeApplied[nonce]=started;
+        if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[nonce]={id:nonce,label:p.label,started:started+offset,at:ends?ends+offset:0,kind:p.action.kind};
+        var keys=Object.keys(state.nativeApplied);if(keys.length>500)keys.slice(0,keys.length-500).forEach(function(k){delete state.nativeApplied[k];});
+      }
+      nativeActivationNow=null;nativeApplying=null;delete state.nativePendingNonce;
+      var ok=await persist();
+      if(!ok){state.nativePendingNonce=nonce;showToast('Activado en Android. Pendiente de guardar; no vuelvas a iniciar otro.');return false;}
+      nativeRequest=null;saveNativeRequest();nativeDispatching=false;nativeTimerRows='';render();updateCoinBar();updateNativeTimers();return true;
+    }finally{nativeActivationNow=null;nativeApplying=null;nativeCommitBusy=false;}
+  }
+  async function reconcileNativeAcrossTabs(){
+    if(!nativeRequest||nativeCommitBusy||localStorage.getItem(NATIVE_PENDING_KEY)!==null)return;
+    var nonce=nativeRequest.nonce,raw=await storageGet(STORAGE_KEY),saved;
+    try{saved=JSON.parse(raw);}catch(e){return;}
+    if(!saved||!saved.tracking||saved.nativePendingNonce===nonce)return;
+    state=saved;nativeRequest=null;nativeDispatching=false;nativeTimerRows='';localRevision++;render();updateCoinBar();updateNativeTimers();
+  }
+  window.addEventListener('storage',function(e){if(e.key===NATIVE_PENDING_KEY&&!e.newValue)reconcileNativeAcrossTabs();});
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)reconcileNativeAcrossTabs();});
+  function handleNativeReturn(){
+    if(!dataReady)return;
+    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled');
+    if(id||cancel){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    if(id&&nativeWaiting())receiveNativeAck(id,Number(hash.get('started')),Number(hash.get('ends')));
+    else if(id&&nativeTimerData.sent[id]){
+      var start=Number(hash.get('started')),end=Number(hash.get('ends')),sent=nativeTimerData.sent[id];
+      if(Number.isFinite(start)&&Number.isFinite(end)&&end>start&&end-start<=86400000&&start<=Date.now()+5000){
+        var offset=nowMs()-Date.now();if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[id]={id:id,label:sent.label,started:start+offset,at:end+offset,kind:'legacy'};persist();nativeTimerRows='';updateNativeTimers();
+      }
+    }
+    else if(cancel){if(nativeRequest&&nativeRequest.nonce===cancel)cancelNativeRequest(false);if(state.nativeArmed&&state.nativeArmed[cancel]){if(!nativeTimerData.cancelled)nativeTimerData.cancelled={};nativeTimerData.cancelled[String(state.nativeArmed[cancel].at)]=true;saveNativeTimers();delete state.nativeArmed[cancel];}persist();nativeTimerRows='';updateNativeTimers();}
+    else if(nativeWaiting()&&nativeRequest.ack)receiveNativeAck(nativeRequest.nonce,nativeRequest.ack.started,nativeRequest.ack.ends);
+  }
+  function recoverNativeRequest(){
+    if(nativeRequest&&state.nativePendingNonce!==nativeRequest.nonce){nativeRequest=null;saveNativeRequest();}
+    handleNativeReturn();
+  }
+  function renderNativeActivation(box){
+    box.replaceChildren();box.hidden=false;
+    var title=document.createElement('strong');title.textContent=nativeRequest.ack?'⏱ Activado · guardando':'⏱ Esperando a Android';box.appendChild(title);
+    var name=document.createElement('p');name.textContent=nativeRequest.label+(nativeRequest.ack?'':' · sin iniciar');box.appendChild(name);
+    var start=document.createElement('button');start.className='btn-secondary';start.textContent=nativeRequest.ack?'Guardar':'Activar';start.dataset.action='native-dispatch';box.appendChild(start);
+    var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
+  }
+  function addIndependentTimer(){
+    var raw=prompt('¿Cuántos minutos?');if(raw===null)return;var minutes=Number(raw.replace(',','.'));if(!Number.isFinite(minutes)||minutes<=0||minutes>1440){showToast('Introduce de 1 segundo a 24 horas.');return;}
+    var label=prompt('Nombre del temporizador','Temporizador');if(label===null)return;
+    beginNativeRequest({kind:'custom'},Math.max(1,Math.round(minutes*60)),label||'Temporizador');
+  }
+  function cancelArmedTimer(id){
+    if(!state.nativeArmed||!state.nativeArmed[id])return;
+    var entry=state.nativeArmed[id];entry.cancelling=true;persist();nativeTimerRows='';updateNativeTimers();
+    launchNativeTimer(activationUri({nonce:id,seconds:0,label:entry.label},'cancel'));
+  }
+  window.addEventListener('hashchange',handleNativeReturn);
+  window.addEventListener('pageshow',function(){if(dataReady)handleNativeReturn();});
+
   /* ===================== Tiempos cortos: Reloj del celular ===================== */
   var SHORT_ALARM_MS=30*60000,NATIVE_TIMER_KEY='bitacora_native_timers_v1',nativeTimerRows='';
   var nativeTimerData=(function(){try{var v=JSON.parse(localStorage.getItem(NATIVE_TIMER_KEY)||'null');if(v&&v.sent&&typeof v.sent==='object')return v;}catch(e){}return {sent:{},testAt:0};})();
@@ -4257,7 +4399,7 @@ function defaultState(){
   function nativeTimerDesired(){
     if(!state||!dataReady)return [];
     var list=[],now=nowMs(),c=state.coins||{},tr=state.tracking||{};
-    function add(key,label,at,force){if(!Number.isFinite(at)||at<=now||at-now>SHORT_ALARM_MS||(!force&&calendarHasAlarm(key,at)))return;list.push({key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))});}
+    function add(key,label,at,force){if(nativeTimerData.cancelled&&nativeTimerData.cancelled[String(at)])return;if(Object.values(state.nativeArmed||{}).some(function(e){return e.at>now&&Math.abs(e.at-at)<1000;}))return;if(!Number.isFinite(at)||at<=now||at-now>SHORT_ALARM_MS||(!force&&calendarHasAlarm(key,at)))return;list.push({key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))});}
     add('break','Fin de tu tiempo libre',c.breakUntil,true);
     if(tr.status!=='inactive')add('session','Fin de tu sesión',tr.sessionEndsAt);
     if(tr.status==='task'&&tr.startTime&&tr.targetLimit&&!breakActive()){
@@ -4282,22 +4424,22 @@ function defaultState(){
     return list.sort(function(a,b){return a.at-b.at;});
   }
   function nativeTimerIntent(entry){
-    var seconds=Math.ceil((entry.at-nowMs())/1000);
-    if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
-    var fallback=new URL(location.href);fallback.hash='timer-help';
-    return 'intent://timer?at='+Math.round(Date.now()+entry.at-nowMs())+'&id='+entry.id+'&label='+encodeURIComponent(entry.label)
-      +'#Intent;scheme=bitacora-timer;package=com.lienzosbolivia.bitacoratimer;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+    var seconds=Math.ceil((entry.at-nowMs())/1000);if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
+    return activationUri({nonce:entry.id,seconds:seconds,label:entry.label});
   }
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
     var box=document.getElementById('nativeTimerPanel');if(!box)return;
+    if(nativeWaiting()){var waitingSignature='waiting:'+nativeRequest.nonce+':'+nativeRequest.ready+':'+!!nativeRequest.ack;if(nativeTimerRows!==waitingSignature){renderNativeActivation(box);nativeTimerRows=waitingSignature;}return;}
     var entries=nativeTimerDesired(),now=nowMs(),stale=Object.keys(nativeTimerData.sent).filter(function(id){var e=nativeTimerData.sent[id];return e.at>now&&!entries.some(function(x){return x.id===id;});});
     Object.keys(nativeTimerData.sent).forEach(function(id){if(nativeTimerData.sent[id].at<now-86400000)delete nativeTimerData.sent[id];});
-    var signature=JSON.stringify([entries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),stale]);
-    box.hidden=!entries.length&&!stale.length;
+    var armed=Object.values(state.nativeArmed||{}).filter(function(e){return e.at>now;});
+    var signature=JSON.stringify([armed.map(function(e){return [e.id,!!e.cancelling];}),entries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),stale]);
+    box.hidden=!entries.length&&!stale.length&&!armed.length;
     if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
       var title=document.createElement('strong');title.textContent='⏱ Temporizadores';box.appendChild(title);
-      var help=document.createElement('p');help.textContent=location.hash==='#timer-help'?'Instala el puente desde Alarmas.':'Comprueba que esté contando en Reloj.';box.appendChild(help);
+      var help=document.createElement('p');help.textContent=location.hash==='#timer-help'?'Instala el puente desde Alarmas.':(entries.length?'Pendientes de activar.':'Activos en Android.');box.appendChild(help);
+      armed.forEach(function(e){var row=document.createElement('div');row.className='native-timer-row';var label=document.createElement('span');label.textContent=e.label+' · ';var countdown=document.createElement('b');countdown.dataset.armedCountdown=e.id;label.appendChild(countdown);row.appendChild(label);var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent=e.cancelling?'Reintentar cancelación':'Cancelar';cancel.dataset.action='native-cancel-armed';cancel.onclick=function(){cancelArmedTimer(e.id);};row.appendChild(cancel);box.appendChild(row);});
       entries.forEach(function(e){
         var row=document.createElement('div');row.className='native-timer-row';
         var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
@@ -4313,6 +4455,7 @@ function defaultState(){
       stale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
 
     }
+    armed.forEach(function(e){var node=box.querySelector('[data-armed-countdown="'+e.id+'"]');if(node)node.textContent=formatCountdown(e.at-now);});
     entries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
   }
   function copyNativeTimer(id){
@@ -4328,13 +4471,14 @@ function defaultState(){
   }
   function launchNativeTimer(url){location.assign(url);}
   function maybeOpenNativeTimer(key){
-    if(!nativeTimerData.autoLaunch||!/Android/i.test(navigator.userAgent)||!navigator.userActivation||!navigator.userActivation.isActive)return false;
+    if(nativeApplying||!nativeTimerData.autoLaunch||!/Android/i.test(navigator.userAgent)||!navigator.userActivation||!navigator.userActivation.isActive)return false;
     var entry=nativeTimerDesired().find(function(e){return e.key===key;});if(!entry||nativeTimerData.sent[entry.id])return false;
     nativeTimerData.sent[entry.id]={at:entry.at,label:entry.label};saveNativeTimers();nativeTimerRows='';
     var uri=nativeTimerIntent(entry);if(!uri)return false;
     launchNativeTimer(uri);return true;
   }
   function testNativeTimer(){
+    if(isNativeAndroid()){beginNativeRequest({kind:"test"},10,"Prueba de alarma");return;}
     var previous=nativeTimerDesired().find(function(e){return e.key==='native-test';});
     if(previous&&nativeTimerData.sent[previous.id]){showToast('La prueba ya se envió. Comprueba Reloj antes de repetirla; no se creó otro temporizador.');return;}
     if(!previous)nativeTimerData.testAt=nowMs()+10000;
@@ -5498,13 +5642,13 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
   /* ===================== Render: Interruptor Maestro ===================== */
   function renderMasterSwitch(){
-    var paused=breakActive();
+    var paused=breakActive()||!!state.tracking.nativeWaiting;
     var st = paused ? "paused" : state.tracking.status;
     var taskName = st === "task" ? getActiveTrackingTaskName() : "";
-    var label = paused ? "Sistema apagado · Tiempo libre" : st === "inactive" ? "Modo Reposo" : (st === "thinking" ? "Pensando" : (taskName ? "Ejecutando " + escapeHtml(taskName) : "Ejecutando tarea…"));
+    var label = state.tracking.nativeWaiting?"Esperando temporizador":paused ? "Sistema apagado · Tiempo libre" : st === "inactive" ? "Modo Reposo" : (st === "thinking" ? "Pensando" : (taskName ? "Ejecutando " + escapeHtml(taskName) : "Ejecutando tarea…"));
     var isOn = state.tracking.status !== "inactive";
     var msLeft = (isOn && state.tracking.sessionEndsAt) ? (state.tracking.sessionEndsAt - nowMs()) : 0;
-    var btnHtml = paused
+    var btnHtml = state.tracking.nativeWaiting?'<span class="ms-countdown-box">Pendiente de Android</span>':paused
       ? '<div class="ms-countdown-box"><div style="font-size:10px;color:var(--text-muted);">🪙 Tiempo libre restante</div><div class="ms-timer" style="font-size:16px;color:var(--brass-300);" data-live-break-countdown>' + formatCountdown(coinState().breakUntil-nowMs()) + '</div></div>'
       : isOn
       ? '<div class="ms-countdown-box" title="El sistema se apaga solo al llegar a cero">' +
@@ -5814,8 +5958,10 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     persist();
   }
   function startFollowEntry(ds,entry){
+    if(nativeBlocked())return false;
     if(!state.tracking||state.tracking.status==='inactive'||!state.tracking.sessionEndsAt||nowMs()>=state.tracking.sessionEndsAt||breakActive()||state.tracking.status==='task')return false;
     if(followEntryDone(ds,entry))return false;
+    if(beginNativeRequest({kind:"follow",ds:ds,key:entry.key},entry.durationMin===null?0:entry.durationMin*60,entry.text))return false;
     flushTime();var tr=state.tracking,tl=state.timeLog[ds]||(state.timeLog[ds]={thinking:0,tasks:{},subtasks:{}});
     var map=entry.subId?(tl.subtasks||(tl.subtasks={})):(tl.tasks||(tl.tasks={})),base=map[entry.subId||entry.taskId]||0;
     var limit=entry.durationMin===null?null:Math.round(base+entry.durationMin*60);
@@ -5903,9 +6049,9 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
       '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk">Instalar puente</a>' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk">Actualizar puente</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
-        '<button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Automático: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button>' +
+        '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
         '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
       '</div><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p></details>' +
       '<section class="block">' +
@@ -7156,6 +7302,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       selectedCalendarDate = todayStr();
       
       dataReady = true;
+      recoverNativeRequest();
       settleFollowDays();
       var initializeWelcome=!state.rpg||!state.rpg.starter;
       rpgState();
@@ -7302,7 +7449,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
   /* ===================== Google Drive Sync ===================== */
   var DRIVE_CLIENT_ID   = "24854889316-jrsj155n0noevb59tt6683m13gbcajm5.apps.googleusercontent.com";
-  var DRIVE_SCOPE       = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email";
+  var DRIVE_SCOPE       = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.app.created";
   var DRIVE_FILENAME    = "bitacora_master_backup.json";
   var DRIVE_SPACES      = "appDataFolder";
   var DRIVE_API         = "https://www.googleapis.com/drive/v3/files";
@@ -7384,6 +7531,9 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     if(!email||!previousEmail||email!==previousEmail)clearKnownDriveAccountVersion();
     driveUserEmail=email;driveAccountVerified=!!email;saveDriveSession();
     var pending=driveIdentityPending&&driveIdentityPending.token===token?driveIdentityPending.pending:null;
+    if(email&&driveIdentityPending&&driveIdentityPending.calendarGranted){
+      calendarGeneration++;calendarSession.email=email;calendarSession.token=token;calendarSession.expiry=driveTokenExpiry;calendarAccount();saveCalendarSession();calendarError='';queueCalendarSync();
+    }
     driveIdentityPending=null;updateDriveAuthUI();
     if(typeof pending==='function'){
       try{await pending();}catch(e){setBackupStatus('error','El acceso está confirmado, pero no se completó la operación. Tus datos locales se conservan.');}
@@ -7399,12 +7549,13 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     finishDriveAuthAttempt(attempt);attempt.pending=null;
     driveAccessToken=response.access_token;driveTokenExpiry=Date.now()+lifetime*1000;
     driveHadSession=true;driveAccountVerified=false;driveUserEmail=null;
-    driveIdentityPending={token:driveAccessToken,pending:pending};
+    driveIdentityPending={token:driveAccessToken,pending:pending,calendarGranted:typeof google.accounts.oauth2.hasGrantedAllScopes==='function'&&google.accounts.oauth2.hasGrantedAllScopes(response,CAL_SCOPE)};
     saveDriveSession();startTokenRefreshTimer();startRemoteCheckTimer();updateDriveAuthUI();
     setBackupStatus('success','Acceso a Drive confirmado. Tu bitácora local se conserva.');showToast('✅ Conectado a Google Drive.');
     resolveDriveIdentity(driveAccessToken,attempt.generation,previousEmail);
   }
   function requestDriveAuthorization(pendingCallback){
+    try{localStorage.removeItem('bitacora_google_autorenew_paused');}catch(e){}
     if(driveAuthAttempt||driveIdentityPending)return false;
     if(driveBusy||restorePreparing||window.isImportingBackup){setBackupStatus('working','Espera a que termine la operación en curso.');return false;}
     if(!initDriveTokenClient()){setBackupStatus('error','Google todavía no está disponible. Comprueba la conexión y vuelve a pulsar Conectar.');return false;}
@@ -7423,11 +7574,13 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       });
       driveReconnectTimeout=setTimeout(function(){failDriveAuthAttempt(attempt,{type:'timeout'});},5*60000);
       /* Sin awaits: esta llamada conserva el gesto del botón que abrió el flujo. */
-      driveTokenClient.requestAccessToken(driveUserEmail?{prompt:'',login_hint:driveUserEmail}:{prompt:'select_account'});
+      var googleHint=driveUserEmail||calendarSession.email;
+      driveTokenClient.requestAccessToken(googleHint?{prompt:'',login_hint:googleHint}:{prompt:'select_account'});
       return true;
     }catch(e){failDriveAuthAttempt(attempt,e);return false;}
   }
   function disconnectDrive(){
+    try{localStorage.setItem('bitacora_google_autorenew_paused','true');}catch(e){}
     driveAuthSequence++;
     if(driveAuthAttempt)finishDriveAuthAttempt(driveAuthAttempt);
     driveIdentityPending=null;driveAccessToken=null;driveTokenExpiry=0;driveUserEmail=null;driveHadSession=false;driveAccountVerified=false;
@@ -7468,6 +7621,33 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     return response;
   }
 
+  /* Renueva una sola vez por gesto y comparte un acceso verificado entre Drive y Calendar. */
+  var lastGestureAuthorization=0;
+  function refreshGoogleFromGesture(){
+    if(!driveSessionLoaded)restoreDriveAuthorization();
+    if(!dataReady||window.isImportingBackup||nativeWaiting()||driveAuthAttempt||driveIdentityPending||calendarAuth||driveBusy||restorePreparing)return false;
+    if(localStorage.getItem('bitacora_google_autorenew_paused')==='true')return false;
+    if(!driveHadSession&&!driveUserEmail&&!calendarSession.email)return false;
+    if(driveTokenValid()&&driveTokenExpiry>Date.now()+60000&&calendarTokenValid()&&calendarSession.expiry>Date.now()+60000)return false;
+    if(driveUserEmail&&calendarSession.email&&driveUserEmail!==calendarSession.email)return false;
+    if(Date.now()-lastGestureAuthorization<120000)return false;
+    lastGestureAuthorization=Date.now();return requestDriveAuthorization(function(){queueCalendarSync();});
+  }
+  function onAppGesture(event){
+    if(!event.isTrusted||!navigator.userActivation||!navigator.userActivation.isActive)return;
+    var el=event.target&&event.target.closest?event.target.closest('[data-action],button,a,input,textarea,select'):null,action=el&&el.getAttribute('data-action');
+    if(nativeWaiting()){
+      if(action==='native-cancel-request'||(el&&el.tagName==='A'))return;
+      if(nativeRequest.ready&&!nativeRequest.ack){event.preventDefault();event.stopImmediatePropagation();dispatchNativeRequest();}
+      else if(nativeRequest.ack)handleNativeReturn();return;
+    }
+    if(el&&(/^(INPUT|TEXTAREA|SELECT|A)$/.test(el.tagName)||['btnDriveAuth','btnDriveSync','btnDriveRestore','coinBtn'].indexOf(el.id)>=0))return;
+    if(action&&/^follow-/.test(action))return;
+    if(['calendar-connect','use-coin','play-task','toggle-master','commerce-use','enable-alarm','native-add','native-dispatch','native-cancel-request','native-cancel-armed','save-follow-plan','follow-save-plan','follow-plan-confirm','follow-confirm'].indexOf(action)>=0)return;
+    refreshGoogleFromGesture();
+  }
+  document.addEventListener('click',onAppGesture,true);
+
   /* Helper: mostrar mensaje en backupStatus */
   function setBackupStatus(type, text){
     var el = document.getElementById("backupStatus");
@@ -7480,7 +7660,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
   /* ============= buildMasterBackupJSON: construye el objeto maestro ============= */
   function withoutCredentials(value){
     return JSON.parse(JSON.stringify(value, function(key, val){
-      return /^(groqApiKey|accessToken|refreshToken|apiKey|tokenExpiry)$/i.test(key) ? undefined : val;
+      return /^(groqApiKey|accessToken|refreshToken|apiKey|tokenExpiry|nativePendingNonce|nativeWaiting)$/i.test(key) ? undefined : val;
     }));
   }
 
@@ -8047,6 +8227,9 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       openViewEvidenceModal(gparts[0], gparts.slice(1).join("_"));
 
     } else if(action === "calendar-connect"){connectCalendar();
+    } else if(action === "native-dispatch"){dispatchNativeRequest();
+    } else if(action === "native-cancel-request"){cancelNativeRequest(true);
+    } else if(action === "native-add"){addIndependentTimer();
     } else if(action === "native-auto"){toggleNativeAuto();
     } else if(action === "enable-alarm"){enableAlarm();
     } else if(action === "verify-calendar"){verifyCalendarAlarms();

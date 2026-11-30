@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
                 String key=v.optString("id");long end=v.optLong("end");
                 if(end>0&&end<System.currentTimeMillis()-86400000L)continue;
                 TextView t=new TextView(this);t.setText(v.optString("label")+" · "+(end==0?"Sin límite":new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(new java.util.Date(end))));box.addView(t);
-                Button cancel=new Button(this);cancel.setText("Cancelar");cancel.setOnClickListener(view->{NativeAlarms.cancel(this,key);cancel.setEnabled(false);});box.addView(cancel);
+                Button cancel=new Button(this);cancel.setText("Cancelar");cancel.setOnClickListener(view->{NativeAlarms.cancel(this,key);cancel.setEnabled(false);back("alarm-cancelled="+key);});box.addView(cancel);
             }
         }else message.setText("Activando «"+label+"»…");
         Button retry=new Button(this);retry.setText("Activar / permisos");retry.setOnClickListener(v->{askedExact=false;askedNotifications=false;activate();});box.addView(retry);

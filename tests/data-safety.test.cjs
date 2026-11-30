@@ -15,6 +15,8 @@ function openApp(){
   const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
+      cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,handleNativeReturn,refreshGoogleFromGesture,
+      get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
       setNativeLaunch(fn){launchNativeTimer=fn;},
       nativeTimerDesired,nativeTimerIntent,updateNativeTimers,testNativeTimer,useCalendarForAlarm,calendarHasAlarm,
@@ -37,7 +39,7 @@ function openApp(){
       WELCOME_PACKS,welcomeAvailability,claimWelcomePack,renderWelcomeRewards,
       creditCompletionCoins,creditTaskCoins,completionTask,autoMarkSubtaskDone,
       tickCoins,updateLiveTimers,flushTime,getThinkingLiveSeconds,getTaskLiveSeconds,renderMasterSwitch,useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,buyShopItem,
-      setNow(fn){nowMs=fn;},
+      setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
       setWelcomeDay(fn){welcomeDay=fn;},setWelcomeCommit(fn){commitWelcomeGrant=fn;},
       rpgState,xpForLevel,getLevelFromXp,addXp,getHabitDailyReward,payHabitStreakReward,habitStreak,checkHabitShields,triggerTraversalAudit,buyRpgItem,useCondenser,consumeReroll,useCoin,openShopModal,toggleDifficulty,markDone,unmarkDone,earnFromTaskSeconds,playTask,nowMs,
       get state(){return state;},get dirty(){return bitacora_needs_sync;},get ready(){return dataReady;},
@@ -911,11 +913,11 @@ test('a Calendar event already saved in advance stays in Calendar when fewer tha
 test('Clock bridge intent carries the remaining deadline, validates expiry and preserves encoded labels',()=>fixture(async({a,w})=>{
   const now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});
   const entry=a.nativeTimerDesired().find(e=>e.key==='break');entry.label='Pase & descanso #1';const uri=a.nativeTimerIntent(entry);
-  assert.match(uri,/^intent:\/\/timer\?at=/);assert.match(uri,/scheme=bitacora-timer/);assert.match(uri,/package=com.lienzosbolivia.bitacoratimer/);
-  let at=Number(new URL(uri.split('#')[0]).searchParams.get('at'));assert.ok(Math.abs(at-(Date.now()+180000))<1000);assert.ok(uri.includes(encodeURIComponent(entry.label)));
-  a.setNow(()=>now+45000);at=Number(new URL(a.nativeTimerIntent(entry).split('#')[0]).searchParams.get('at'));assert.ok(Math.abs(at-(Date.now()+135000))<1000);
+  assert.match(uri,/^intent:\/\/timer\?id=/);assert.match(uri,/scheme=bitacora-alarm/);assert.match(uri,/package=com.lienzosbolivia.bitacoraalarms/);
+  assert.equal(Number(new URL(uri.split('#')[0]).searchParams.get('seconds')),180);assert.ok(uri.includes(encodeURIComponent(entry.label)));
+  a.setNow(()=>now+45000);assert.equal(Number(new URL(a.nativeTimerIntent(entry).split('#')[0]).searchParams.get('seconds')),135);
   a.setNow(()=>entry.at);assert.equal(a.nativeTimerIntent(entry),null);a.setNow(()=>now);
-  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/Comprueba que esté contando/);assert.ok(!box.textContent.includes('activado correctamente'));
+  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/Pendientes de activar/);assert.ok(!box.textContent.includes('activado correctamente'));
 }));
 
 test('native timer cancellation remains visible and acknowledging it never changes coins',()=>fixture(async({a,w})=>{
@@ -929,14 +931,6 @@ test('native timer test requires no Google login and does not silently create Ca
   await a.seed();const calls=calendarFetch(w);a.testNativeTimer();assert.ok(a.nativeTimerDesired().some(e=>e.key==='native-test'));assert.equal(a.calendarDesired().test,undefined);assert.equal(calls.length,0);
 }));
 
-test('optional Android auto handoff uses the purchase gesture once and cannot run from a background tick',()=>fixture(async({a,w})=>{
-  const now=a.nowMs();await a.seed({coins:{balance:5},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});
-  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});const activation={isActive:true};Object.defineProperty(w.navigator,'userActivation',{value:activation});
-  const requests=[];a.setNativeLaunch(uri=>requests.push(uri));a.toggleNativeAuto();a.useCoin();assert.equal(requests.length,1);assert.equal(a.state.coins.balance,4);
-  a.useCoin();assert.equal(requests.length,1);assert.equal(a.state.coins.balance,4);
-  a.state.coins.breakUntil=now+600000;activation.isActive=false;assert.equal(a.maybeOpenNativeTimer('break'),false);assert.equal(requests.length,1);
-}));
-
 test('short reminders and planned finishes also work across midnight',()=>fixture(async({a})=>{
   const ds=a.todayStr(),tomorrow=a.addDays(ds,1),now=a.calendarAt(ds,'23:50');a.setNow(()=>now);
   await a.seed({oneoff:[{id:'night',text:'Tarea de madrugada',date:tomorrow}],reminders:{[tomorrow+'|night']:'00:05'},timeLog:{[tomorrow]:{tasks:{night:0},taskLimits:{night:300}}}});
@@ -945,10 +939,88 @@ test('short reminders and planned finishes also work across midnight',()=>fixtur
   assert.equal(a.calendarDesired()['reminder:'+tomorrow+':night'],undefined);
 }));
 
-test('ten-second bridge test launches from its button without opting into auto mode and ignores double taps',()=>fixture(async({a,w})=>{
-  let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{balance:9}});
-  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});Object.defineProperty(w.navigator,'userActivation',{value:{isActive:true}});
-  const sent=[];a.setNativeLaunch(uri=>sent.push(uri));a.testNativeTimer();assert.equal(sent.length,1);assert.match(sent[0],/package=com.lienzosbolivia.bitacoratimer/);assert.equal(a.state.coins.balance,9);
-  const first=a.nativeTimers.testAt;a.testNativeTimer();assert.equal(sent.length,1);assert.equal(a.nativeTimers.testAt,first);
-  now+=11000;a.testNativeTimer();assert.equal(sent.length,2);assert.equal(a.state.coins.balance,9);
+
+async function androidFixture(a,w,patch={}){
+  let device=Date.now();w.Date.now=()=>device;a.setNow(()=>device);
+  await a.seed(Object.assign({coins:{balance:5},tracking:{status:'thinking',taskDs:a.todayStr(),startTime:device,sessionEndsAt:device+7200000}},patch));
+  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});const activation={isActive:true};Object.defineProperty(w.navigator,'userActivation',{value:activation});
+  const launches=[];a.setNativeLaunch(uri=>launches.push(uri));
+  return {launches,activation,get now(){return device;},advance(ms){device+=ms;},async ready(){for(let i=0;i<100&&a.nativeRequest&&!a.nativeRequest.ready;i++)await wait();return a.nativeRequest;},async ack(){const p=a.nativeRequest;assert.ok(p);return a.receiveNativeAck(p.nonce,device,p.seconds?device+p.seconds*1000:0);}};
+}
+
+test('coin remains untouched while Android is pending and starts at the confirmed timestamp only once',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.useCoin();assert.equal(a.state.coins.balance,5);assert.ok(a.nativeWaiting());assert.equal(a.state.coins.breakUntil||0,0);
+  const p=await x.ready();assert.equal(x.launches.length,1);assert.match(x.launches[0],/package=com.lienzosbolivia.bitacoraalarms/);
+  x.advance(30000);a.updateLiveTimers();assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.state.coins.balance,5);
+  await x.ack();assert.equal(a.state.coins.balance,4);assert.equal(a.state.coins.breakUntil,x.now+180000);assert.equal(a.nativeWaiting(),false);
+  assert.equal(await a.receiveNativeAck(p.nonce,x.now,x.now+180000),false);assert.equal(a.state.coins.balance,4);
+}));
+
+test('declining or cancelling activation cannot spend a coin or leave the old clock running through the wait',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.useCoin();const p=await x.ready();x.advance(20000);await a.cancelNativeRequest(false);
+  assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.state.tracking.startTime,x.now);
+  assert.equal(await a.receiveNativeAck(p.nonce,x.now,x.now+180000),false);
+}));
+
+test('a task prompt and tracking start occur once, with no work attributed to Android permission time',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'work',text:'Trabajo',date:ds}]});let prompts=0;w.prompt=()=>{prompts++;return '5';};
+  a.playTask(ds,'work',null);await x.ready();assert.equal(a.state.tracking.status,'thinking');assert.equal((a.state.timeLog[ds]?.autoStarts||{}).work,undefined);
+  x.advance(45000);await x.ack();assert.equal(prompts,1);assert.equal(a.state.tracking.status,'task');assert.equal(a.state.tracking.startTime,x.now);assert.equal(a.getTaskLiveSeconds(ds,'work'),0);
+  x.advance(60000);assert.equal(a.getTaskLiveSeconds(ds,'work'),60);
+}));
+
+test('an inventory pass is consumed after confirmation and never during handoff',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.rpgState().inv.scroll=1;w.prompt=()=>'Lectura';a.useRpgItem('scroll');await x.ready();assert.equal(a.rpgState().inv.scroll,1);
+  x.advance(5000);await x.ack();assert.equal(a.rpgState().inv.scroll,0);assert.equal(a.state.coins.breakUntil,x.now+600000);assert.equal(a.state.coins.balance,5);
+}));
+
+test('several confirmed timers retain independent IDs and deadlines',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.beginNativeRequest({kind:'custom'},180,'Primero');await x.ready();await x.ack();const first=Object.values(a.state.nativeArmed)[0];
+  x.advance(2000);a.beginNativeRequest({kind:'custom'},600,'Segundo');await x.ready();await x.ack();const all=Object.values(a.state.nativeArmed);
+  assert.equal(all.length,2);assert.equal(a.state.nativeArmed[first.id].at,first.at);assert.equal(new Set(all.map(e=>e.id)).size,2);assert.equal(a.state.coins.balance,5);
+}));
+
+test('forged or mismatched activation results cannot start a timer or charge a coin',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.useCoin();const p=await x.ready();
+  assert.equal(await a.receiveNativeAck('f'.repeat(32),x.now,x.now+180000),false);assert.equal(await a.receiveNativeAck(p.nonce,x.now,x.now+1000),false);
+  assert.equal(a.state.coins.balance,5);assert.ok(a.nativeWaiting());await x.ack();assert.equal(a.state.coins.balance,4);
+}));
+
+test('activation is atomically saved with its debit and retrying a failed write never repeats the charge',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.useCoin();const p=await x.ready(),write=a.storageSet;a.setStorage(async()=>false);
+  assert.equal(await x.ack(),false);assert.equal(a.state.coins.balance,4);assert.equal(JSON.parse(await a.storageGet('bitacora-app-data')).coins.balance,5);
+  a.setStorage(write);assert.equal(await x.ack(),true);assert.equal(a.state.coins.balance,4);const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.coins.balance,4);assert.ok(saved.nativeApplied[p.nonce]);
+}));
+
+test('automatic follow cannot count or launch without a gesture before native confirmation',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'f1',text:'Informe',date:ds,subtasks:[]}]});a.setFollowEnabled(true);const entry=a.followState().days[ds].entries['task:f1'];entry.durationMin=5;
+  x.activation.isActive=false;assert.equal(a.startFollowEntry(ds,entry),false);await x.ready();assert.equal(x.launches.length,0);assert.equal(entry.startedAt,null);
+  x.activation.isActive=true;assert.equal(a.dispatchNativeRequest(),true);await x.ack();assert.equal(entry.startedAt,x.now);assert.equal(a.state.tracking.taskId,'f1');
+}));
+
+test('one user-driven Google renewal restores both scoped tokens after verifying the account',()=>fixture(async({a,w})=>{
+  await a.seed();let config,count=0;w.google={accounts:{oauth2:{hasGrantedAllScopes:()=>true,initTokenClient:c=>{config=c;return {requestAccessToken(){count++;}};}}}};
+  w.localStorage.setItem('bitacora_drive_session',JSON.stringify({email:'same@example.com',tokenExpiry:0,accountVerified:true}));a.restoreAuthForTest();
+  const session=calendarFixture(a,w);session.email='same@example.com';session.expiry=0;a.setCalendar(session);
+  w.fetch=async()=>new Response(JSON.stringify({email:'same@example.com'}),{status:200});
+  assert.equal(a.refreshGoogleFromGesture(),true);assert.equal(a.refreshGoogleFromGesture(),false);assert.equal(count,1);assert.match(config.scope,/drive.appdata/);assert.match(config.scope,/calendar.app.created/);
+  config.callback({access_token:'shared-access',expires_in:3600});for(let i=0;i<100&&a.identityPending;i++)await wait();
+  assert.equal(a.authToken,'shared-access');assert.equal(a.calendar.token,'shared-access');assert.equal(a.calendar.email,'same@example.com');
+}));
+
+test('cancelling one confirmed timer waits for Android and leaves every other timer active',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.beginNativeRequest({kind:'custom'},180,'Uno');await x.ready();await x.ack();const first=Object.keys(a.state.nativeArmed)[0];
+  a.beginNativeRequest({kind:'custom'},600,'Dos');await x.ready();await x.ack();a.cancelArmedTimer(first);assert.equal(Object.keys(a.state.nativeArmed).length,2);
+  w.location.hash='alarm-cancelled='+first;a.handleNativeReturn();await wait();assert.equal(Object.keys(a.state.nativeArmed).length,1);assert.equal(Object.values(a.state.nativeArmed)[0].label,'Dos');
+}));
+
+test('a local save failure cannot launch Android or spend the pending coin',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.setStorage(async()=>false);a.useCoin();for(let i=0;i<100&&a.nativeRequest;i++)await wait();
+  assert.equal(x.launches.length,0);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.nativeWaiting(),false);
+}));
+
+test('automatic Google renewal respects distinct accounts and explicit disconnect',()=>fixture(async({a,w})=>{
+  await a.seed();let count=0;w.google={accounts:{oauth2:{initTokenClient:()=>({requestAccessToken(){count++;}})}}};
+  w.localStorage.setItem('bitacora_drive_session',JSON.stringify({email:'first@example.com',tokenExpiry:0,accountVerified:true}));a.restoreAuthForTest();const session=calendarFixture(a,w);session.email='other@example.com';session.expiry=0;a.setCalendar(session);
+  assert.equal(a.refreshGoogleFromGesture(),false);assert.equal(count,0);a.disconnectDrive();assert.equal(a.refreshGoogleFromGesture(),false);assert.equal(count,0);
 }));

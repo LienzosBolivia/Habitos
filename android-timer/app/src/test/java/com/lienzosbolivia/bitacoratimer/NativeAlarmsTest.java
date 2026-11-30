@@ -34,4 +34,16 @@ public class NativeAlarmsTest {
         try{NativeAlarms.arm(context,first,86401,"Inválido");fail();}catch(IllegalArgumentException expected){}
         assertEquals(0,Shadows.shadowOf(manager).getScheduledAlarms().size());assertEquals(0,NativeAlarms.all(context).size());
     }
+    @Test public void simultaneousExpiriesKeepTwoCardsAndStoppingOneLeavesTheOther()throws Exception{
+        NativeAlarms.arm(context,first,180,"Uno");NativeAlarms.arm(context,second,180,"Dos");
+        org.robolectric.android.controller.ServiceController<AlarmSoundService> controller=Robolectric.buildService(AlarmSoundService.class).create();
+        AlarmSoundService service=controller.get();android.app.NotificationManager nm=(android.app.NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).putExtra("id",first),0,1);
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).putExtra("id",second),0,2);
+        java.util.Set<String> tags=new java.util.HashSet<>();for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())tags.add(n.getTag());
+        assertTrue(tags.contains(first));assertTrue(tags.contains(second));
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).setAction("stop").putExtra("id",first),0,3);
+        tags.clear();for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())tags.add(n.getTag());
+        assertFalse(tags.contains(first));assertTrue(tags.contains(second));controller.destroy();
+    }
 }
