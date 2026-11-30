@@ -1,0 +1,35 @@
+package com.lienzosbolivia.bitacoratimer;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.Build;
+import org.json.*;
+import java.util.*;
+
+/** Every request has a unique PendingIntent URI; registering another never replaces it. */
+final class NativeAlarms {
+    static final String CHANNEL="bitacora_native_v2";
+    static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("native_alarms_v2",Context.MODE_PRIVATE);}
+    static JSONObject read(Context c,String id){try{return new JSONObject(prefs(c).getString(id,"{}"));}catch(Exception e){return new JSONObject();}}
+    static List<JSONObject> all(Context c){List<JSONObject> out=new ArrayList<>();for(String id:prefs(c).getAll().keySet()){JSONObject v=read(c,id);if(v.has("id"))out.add(v);}out.sort(Comparator.comparingLong(v->v.optLong("end")));return out;}
+    static Intent ring(Context c,String id){return new Intent(c,AlarmReceiver.class).setData(Uri.parse("bitacora-alarm://ring/"+id)).putExtra("id",id);}
+    static PendingIntent pending(Context c,String id){return PendingIntent.getBroadcast(c,0,ring(c,id),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    static PendingIntent show(Context c,String id){return PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class).setData(Uri.parse("bitacora-alarm://timer?op=status&id="+id)),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    static void channel(Context c){if(Build.VERSION.SDK_INT>=26){NotificationChannel n=new NotificationChannel(CHANNEL,"Temporizadores",NotificationManager.IMPORTANCE_HIGH);n.setSound(null,null);n.setDescription("Temporizadores activos y control de alarma");c.getSystemService(NotificationManager.class).createNotificationChannel(n);}}
+    static void register(Context c,JSONObject record){
+        long end=record.optLong("end");if(end<=0)return;
+        AlarmManager m=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        m.setAlarmClock(new AlarmManager.AlarmClockInfo(end,show(c,record.optString("id"))),pending(c,record.optString("id")));
+    }
+    static JSONObject arm(Context c,String id,int seconds,String label)throws Exception{
+        JSONObject old=read(c,id);if(old.has("id")&&old.optBoolean("armed"))return old;
+        long start=old.has("id")?old.getLong("start"):System.currentTimeMillis();
+        JSONObject v=new JSONObject().put("id",id).put("start",start).put("end",seconds==0?0:start+seconds*1000L).put("label",label).put("armed",false);
+        if(!prefs(c).edit().putString(id,v.toString()).commit())throw new Exception("No se pudo guardar el temporizador.");
+        try{register(c,v);v.put("armed",true);if(!prefs(c).edit().putString(id,v.toString()).commit())throw new Exception("No se pudo confirmar el guardado.");}
+        catch(Exception e){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();throw e;}
+        return v;
+    }
+    static void cancel(Context c,String id){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();c.startService(new Intent(c,AlarmSoundService.class).setAction("stop").putExtra("id",id));}
+}

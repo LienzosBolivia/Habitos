@@ -1,72 +1,60 @@
 package com.lienzosbolivia.bitacoratimer;
 
-import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
-import android.content.SharedPreferences;
+import android.Manifest;
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
 import android.net.Uri;
-import android.os.Bundle;
-import android.provider.AlarmClock;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.os.*;
+import android.provider.Settings;
+import android.widget.*;
+import org.json.JSONObject;
 
-/** No browser, accounts, network access or background process. Android's Clock owns the timer. */
 public final class MainActivity extends Activity {
-    private long deadline;
-    private String requestId, label;
+    private String id,label;private int seconds;private boolean askedExact=false,askedNotifications=false,handled=false;
     private TextView message;
-    private SharedPreferences receipts;
-    @Override public void onCreate(Bundle saved) {
-        super.onCreate(saved);
-        receipts = getSharedPreferences("requests", MODE_PRIVATE);
-        showRequest(getIntent(), saved == null);
-    }
-    @Override public void onNewIntent(Intent intent) {
-        super.onNewIntent(intent); setIntent(intent); showRequest(intent, true);
-    }
-    private void showRequest(Intent intent, boolean launch) {
-        LinearLayout box = new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(28, 48, 28, 28);
-        message = new TextView(this); message.setTextSize(19); box.addView(message); setContentView(box);
-        Uri uri = intent.getData(); deadline = 0; requestId = null;
-        try {
-            if (uri != null && "bitacora-timer".equals(uri.getScheme()) && "timer".equals(uri.getHost())) {
-                deadline = Long.parseLong(uri.getQueryParameter("at")); requestId = uri.getQueryParameter("id");
+    @Override public void onCreate(Bundle b){super.onCreate(b);load(getIntent());}
+    @Override public void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);load(i);}
+    private void load(Intent i){
+        handled=false;askedExact=false;askedNotifications=false;id=null;seconds=-1;
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(28,48,28,28);message=new TextView(this);message.setTextSize(18);box.addView(message);setContentView(box);
+        Uri u=i.getData();
+        try{if(u!=null&&"bitacora-alarm".equals(u.getScheme())&&"timer".equals(u.getHost())){id=u.getQueryParameter("id");label=u.getQueryParameter("label");String s=u.getQueryParameter("seconds");seconds=s==null?-1:Integer.parseInt(s);}}catch(RuntimeException ignored){}
+        if(label==null||label.trim().isEmpty())label="Temporizador";if(label.length()>120)label=label.substring(0,120);
+        String op=u==null?"status":u.getQueryParameter("op");
+        if("cancel".equals(op)&&TimerRequest.validId(id)){NativeAlarms.cancel(this,id);handled=true;back("alarm-cancelled="+id);return;}
+        if(!TimerRequest.validId(id)||seconds<0||seconds>86400||"status".equals(op)){
+            handled=true;message.setText("Temporizadores");
+            for(JSONObject v:NativeAlarms.all(this)){
+                String key=v.optString("id");long end=v.optLong("end");
+                if(end>0&&end<System.currentTimeMillis()-86400000L)continue;
+                TextView t=new TextView(this);t.setText(v.optString("label")+" · "+(end==0?"Sin límite":new java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault()).format(new java.util.Date(end))));box.addView(t);
+                Button cancel=new Button(this);cancel.setText("Cancelar");cancel.setOnClickListener(view->{NativeAlarms.cancel(this,key);cancel.setEnabled(false);});box.addView(cancel);
             }
-        } catch (RuntimeException ignored) { }
-        label = uri == null ? null : uri.getQueryParameter("label");
-        if (label == null || label.trim().isEmpty()) label = "Fin del tiempo de Bitácora";
-        if (label.length() > 120) label = label.substring(0, 120);
-        if (!TimerRequest.validId(requestId) || TimerRequest.remainingSeconds(deadline, System.currentTimeMillis()) == 0) {
-            message.setText("Abre Bitácora y pulsa Activar en Reloj junto a un tiempo que todavía no haya terminado.");
-        } else {
-            message.setText(label + "\n\nEl temporizador lo ejecuta Reloj. Verifica allí que esté corriendo y que tenga sonido.");
-            Button retry = new Button(this); retry.setText("Enviar de nuevo a Reloj"); box.addView(retry);
-            retry.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Podría crear otro temporizador. Cancela el anterior en Reloj si ya existe.").setNegativeButton("Cancelar", null).setPositiveButton("Enviar", (d, w) -> sendTimer()).show());
-            if (launch && !receipts.contains(requestId)) sendTimer();
-            else message.append("\n\nEsta solicitud ya se envió: no se creó otra automáticamente.");
-        }
-        Button clock = new Button(this); clock.setText("Ver temporizadores en Reloj"); box.addView(clock);
-        clock.setOnClickListener(v -> { try { startActivity(new Intent(AlarmClock.ACTION_SHOW_TIMERS)); } catch (ActivityNotFoundException e) { message.append("\nAbre la aplicación Reloj de tu celular manualmente."); } });
-        Button back = new Button(this); back.setText("Volver a Bitácora"); box.addView(back);
-        back.setOnClickListener(v -> { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://lienzosbolivia.github.io/Habitos/"))); finish(); });
+        }else message.setText("Activando «"+label+"»…");
+        Button retry=new Button(this);retry.setText("Activar / permisos");retry.setOnClickListener(v->{askedExact=false;askedNotifications=false;activate();});box.addView(retry);
+        Button back=new Button(this);back.setText("Volver a Bitácora");back.setOnClickListener(v->back(""));box.addView(back);
+        if(!handled)activate();
     }
-    private void sendTimer() {
-        int seconds = TimerRequest.remainingSeconds(deadline, System.currentTimeMillis());
-        if (seconds == 0) { message.setText("Este plazo ya terminó o no es válido. Vuelve a Bitácora."); return; }
-        Intent timer = new Intent(AlarmClock.ACTION_SET_TIMER)
-            .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
-            .putExtra(AlarmClock.EXTRA_MESSAGE, "Bitácora · " + label)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-        try {
-            startActivity(timer);
-            // A delivery receipt, not a claim that Clock accepted or sounded the timer.
-            SharedPreferences.Editor edit = receipts.edit();
-            for (String key : receipts.getAll().keySet()) if (receipts.getLong(key, 0) < System.currentTimeMillis() - 86400000L) edit.remove(key);
-            edit.putLong(requestId, deadline).apply();
-        } catch (ActivityNotFoundException | SecurityException e) {
-            message.setText("Tu aplicación Reloj no admite esta solicitud. Crea allí un temporizador de " + seconds + " segundos para «" + label + "». No se ha confirmado ningún temporizador.");
+    private void activate(){
+        if(handled||!TimerRequest.validId(id)||seconds<0||seconds>86400)return;
+        if(seconds>0){
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
+                message.setText("Permite notificaciones para poder detener y ver las alarmas.");if(!askedNotifications){askedNotifications=true;requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},20);}return;
+            }
+            if(Build.VERSION.SDK_INT>=24&&!getSystemService(NotificationManager.class).areNotificationsEnabled()){
+                message.setText("Activa las notificaciones de Bitácora en Ajustes.");if(!askedNotifications){askedNotifications=true;startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));}return;
+            }
+            if(Build.VERSION.SDK_INT>=31&&!getSystemService(AlarmManager.class).canScheduleExactAlarms()){
+                message.setText("Permite alarmas exactas para activar el temporizador.");if(!askedExact){askedExact=true;startActivity(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+getPackageName())));}return;
+            }
         }
+        try{
+            NativeAlarms.channel(this);JSONObject v=NativeAlarms.arm(this,id,seconds,label);handled=true;
+            back("alarm-ack="+id+"&started="+v.getLong("start")+"&ends="+v.getLong("end"));
+        }catch(Exception e){message.setText("No se activó: "+e.getMessage());}
     }
+    @Override public void onResume(){super.onResume();if(message!=null&&!handled)activate();}
+    @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results){super.onRequestPermissionsResult(requestCode,permissions,results);if(requestCode==20&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)activate();}
+    private void back(String hash){startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://lienzosbolivia.github.io/Habitos/"+(hash.isEmpty()?"":"#"+hash))));finish();}
 }
