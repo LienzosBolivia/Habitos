@@ -1,2 +1,5 @@
 node_modules/
 test-results/
+android-timer/.gradle/
+android-timer/**/build/
+*.apk

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bitacora-cache-v17';
+const CACHE_NAME = 'bitacora-cache-v18';
 
 /* El MP3 NO se cachea aquí: la app lo guarda en IndexedDB y el Service Worker
    no debe interferir con su descarga. */

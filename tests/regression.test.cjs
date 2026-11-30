@@ -554,7 +554,7 @@ test('scheduled parent with forty subtasks costs five once, while a completion n
   assert.equal(await page.evaluate(()=>appTest.state.coins.balance),20);assert.equal(await page.evaluate(()=>appTest.dbGet(appTest.todayStr()+'_ft')),null);
 }));
 
-test('Calendar connects on first tap and confirms native break alarms without opening an event editor',async()=>withPage(async(page,context)=>{
+test('Calendar keeps distant sessions while short breaks offer a real Clock handoff and manual alternative',async()=>withPage(async(page,context)=>{
   const events=[];
   await context.route('https://www.googleapis.com/calendar/v3/**',async route=>{
     const request=route.request(),body=request.postDataJSON();
@@ -570,7 +570,8 @@ test('Calendar connects on first tap and confirms native break alarms without op
   await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
   await page.locator('#coinBtn').click();
   await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
-  const free=events.find(e=>e.body?.summary?.includes('Terminó tu tiempo libre'));assert.ok(free);assert.deepEqual(free.body.reminders,{useDefault:false,overrides:[{method:'popup',minutes:0}]});
+  const free=events.find(e=>e.body?.summary?.includes('Terminó tu tiempo libre'));assert.equal(free,undefined);
+  await page.locator('#nativeTimerPanel').waitFor();const handoff=await page.locator('[data-native-request]').getAttribute('href');assert.match(handoff,/^intent:\/\/timer\?at=/);assert.match(handoff,/scheme=bitacora-timer/);assert.match(await page.locator('#nativeTimerPanel').innerText(),/Reloj → Temporizador/);
   assert.equal(await page.evaluate(()=>window.openedCalendarEditors),0);
   const n=events.length;await page.locator('#calendarAlarmConnect').click();await page.waitForTimeout(300);assert.equal(events.length,n);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));

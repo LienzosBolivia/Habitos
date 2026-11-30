@@ -1611,6 +1611,7 @@
   #followPlanModal label{display:block;margin:14px 0;font-size:13px;}
 .calendar-alarm-bar{margin:8px auto;padding:10px 14px;max-width:760px;border:1px solid var(--ink-700);border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);background:var(--ink-850)}
 .calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
+.native-timer-panel{margin:10px auto;padding:14px;max-width:760px;border:1px solid var(--brass-600);border-radius:10px;background:var(--ink-850);font-size:12px}.native-timer-panel[hidden]{display:none}.native-timer-panel p{margin:8px 0;line-height:1.5}.native-timer-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.native-timer-row span{flex:1;min-width:160px}.native-timer-row a{font-size:12px;text-decoration:none;padding:8px}.native-timer-row button{font-size:12px}
 </style>
 </head>
 <body>
@@ -1634,6 +1635,7 @@
   <span id="calendarAlarmStatus" role="status" aria-live="polite">Conecta Google Calendar para guardar tus avisos.</span>
   <button type="button" class="btn-secondary" id="calendarAlarmConnect" data-action="calendar-connect">Conectar / renovar Calendar</button>
 </section>
+<section id="nativeTimerPanel" class="native-timer-panel" aria-label="Temporizadores del celular" hidden></section>
 <div id="localSaveStatus" class="save-status" role="status"></div>
 <main id="app"></main>
 
@@ -2064,8 +2066,8 @@
     a.fired[key]=nowMs();var keys=Object.keys(a.fired);if(keys.length>100)delete a.fired[keys[0]];
     persist();showToast('⏰ '+title);
   }
-  function checkDeadlineAlarms(){calendarTick();}
-  function enableAlarm(){testCalendarAlarm();}
+  function checkDeadlineAlarms(){updateNativeTimers();calendarTick();}
+  function enableAlarm(){testNativeTimer();}
 
 /* --- BOTÓN PARA RECUPERAR RESÚMENES TERMINADOS DESDE DRIVE --- */
   var btnRecover = document.getElementById("btnRecoverSummaries");
@@ -2459,6 +2461,7 @@ function defaultState(){
   function persist(){
     if (!dataReady || window.isImportingBackup) return Promise.resolve(false);
     queueCalendarSync();
+    queueMicrotask(updateNativeTimers);
     var snapshot = JSON.stringify(state);
     localRevision++;
     markSyncPending();
@@ -3232,7 +3235,7 @@ function defaultState(){
     tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=null;
     r.inv[kind]--;c.breakUntil=at+10*60000;c.breakLabel=SHOP_ITEMS[kind].name+": "+answer;
     recordCoinTransaction(c,0,"item-use",{label:"Usaste "+SHOP_ITEMS[kind].name+" · "+answer,item:kind});
-    persist();renderActiveTab();updateCoinBar();showToast("🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");return true;
+    persist();renderActiveTab();updateCoinBar();showToast("🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");maybeOpenNativeTimer("break");return true;
   }
 
   function consumeReroll(){
@@ -3445,6 +3448,7 @@ function defaultState(){
     renderActiveTab();
     updateCoinBar();
     showToast("🪙 Descompresión: 3 minutos libres.");
+    maybeOpenNativeTimer("break");
   }
   /* ===================== Tienda de monedas ===================== */
   var SHOP_PRICE={scroll:6,game:6,social:10};
@@ -3532,6 +3536,7 @@ function defaultState(){
     persist();
     renderActiveTab();
     showToast("Sistema encendido por " + hours + " h. No se puede apagar antes.");
+    maybeOpenNativeTimer("session");
   }
 
   /* Apagado automático: solo lo llama el temporizador cuando llega a cero */
@@ -3628,6 +3633,7 @@ function defaultState(){
     noteFollowManualStart(ds,id,subId);
     persist();
     renderActiveTab();
+    maybeOpenNativeTimer("running-task");
   }
 
   function noteFollowManualStart(ds,id,subId){
@@ -3856,20 +3862,6 @@ function defaultState(){
     /* --- FASE 2: CONTROL NORMAL Y CIERRE AUTOMÁTICO (+10 MIN) --- */
     if (!state.tracking || state.tracking.status === "inactive") return;
     var ds = state.tracking.taskDs || today;
-
-    /* Alerta tras 10 min seguidos en "Pensando" → invita a usar la Ruleta */
-    if (state.tracking.status === "thinking" && state.tracking.startTime){
-      var idleSec = (nowMs() - state.tracking.startTime) / 1000;
-      if (idleSec >= 600 && !thinkingAlertFired){
-        thinkingAlertFired = true;
-        playNotifAudio();
-        showToast("🚂 10 min parado en el andén. Girá la Ruleta para arrancar.");
-      } else if (idleSec < 600){
-        thinkingAlertFired = false;
-      }
-    } else {
-      thinkingAlertFired = false;
-    }
 
     var masterEl = document.querySelector("[data-live-master]");
     if (masterEl) masterEl.textContent = formatDuration(getThinkingLiveSeconds(ds));
@@ -4255,10 +4247,90 @@ function defaultState(){
     toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 2400);
   }
 
+  /* ===================== Tiempos cortos: Reloj del celular ===================== */
+  var SHORT_ALARM_MS=30*60000,NATIVE_TIMER_KEY='bitacora_native_timers_v1',nativeTimerRows='';
+  var nativeTimerData=(function(){try{var v=JSON.parse(localStorage.getItem(NATIVE_TIMER_KEY)||'null');if(v&&v.sent&&typeof v.sent==='object')return v;}catch(e){}return {sent:{},testAt:0};})();
+  function saveNativeTimers(){try{localStorage.setItem(NATIVE_TIMER_KEY,JSON.stringify(nativeTimerData));}catch(e){showToast('No se pudo guardar el recibo del temporizador. Comprueba Reloj antes de reintentar.');}}
+  function calendarHasAlarm(key,at){var a=calendarAccount(),e=a&&a.events&&a.events[key];return !!(e&&e.stable&&Math.abs(e.at-at)<1000);}
+  function useCalendarForAlarm(key,at){return Number.isFinite(at)&&at>nowMs()&&(at-nowMs()>=SHORT_ALARM_MS||calendarHasAlarm(key,at));}
+  function nativeTimerDesired(){
+    if(!state||!dataReady)return [];
+    var list=[],now=nowMs(),c=state.coins||{},tr=state.tracking||{};
+    function add(key,label,at,force){if(!Number.isFinite(at)||at<=now||at-now>SHORT_ALARM_MS||(!force&&calendarHasAlarm(key,at)))return;list.push({key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))});}
+    add('break','Fin de tu tiempo libre',c.breakUntil,true);
+    if(tr.status!=='inactive')add('session','Fin de tu sesión',tr.sessionEndsAt);
+    if(tr.status==='task'&&tr.startTime&&tr.targetLimit&&!breakActive()){
+      var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
+      add('running-task','Fin del tiempo de tu tarea',tr.startTime+(tr.targetLimit-base)*1000);
+    }
+    [todayStr(),addDays(todayStr(),1)].forEach(function(ds){getTasksForDate(ds).forEach(function(t){
+      if(getStatus(ds,t.id)==='done')return;
+      var follow=state.follow&&state.follow.enabled&&state.follow.days&&state.follow.days[ds];
+      if(follow&&Object.values(follow.entries||{}).some(function(e){return e.selected&&e.taskId===t.id&&e.time;}))return;
+      var at=calendarAt(ds,getReminder(ds,t.id));add('reminder:'+ds+':'+t.id,t.text,at);
+      var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
+      if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
+        add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,at+(limit-spent)*1000);
+    });});
+    if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){if(ds<todayStr())return;Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
+      if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
+      var key='follow:'+ds+':'+e.key,at=calendarAt(ds,e.time);add(key,e.text,at);
+      if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);
+    });});
+    if(nativeTimerData.testAt)add('native-test','Prueba de temporizador',nativeTimerData.testAt,true);
+    return list.sort(function(a,b){return a.at-b.at;});
+  }
+  function nativeTimerIntent(entry){
+    var fallback=new URL(location.href);fallback.hash='timer-help';
+    return 'intent://timer?at='+Math.round(Date.now()+entry.at-nowMs())+'&id='+entry.id+'&label='+encodeURIComponent(entry.label)+'#Intent;scheme=bitacora-timer;package=com.lienzosbolivia.bitacoratimer;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+  }
+  function updateNativeTimers(){
+    if(!dataReady||document.hidden)return;
+    var box=document.getElementById('nativeTimerPanel');if(!box)return;
+    var entries=nativeTimerDesired(),now=nowMs(),stale=Object.keys(nativeTimerData.sent).filter(function(id){var e=nativeTimerData.sent[id];return e.at>now&&!entries.some(function(x){return x.id===id;});});
+    Object.keys(nativeTimerData.sent).forEach(function(id){if(nativeTimerData.sent[id].at<now-86400000)delete nativeTimerData.sent[id];});
+    var signature=JSON.stringify([entries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),stale]);
+    box.hidden=!entries.length&&!stale.length;
+    if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
+      var title=document.createElement('strong');title.textContent='⏱ Tiempos cortos · Reloj del celular';box.appendChild(title);
+      var help=document.createElement('p');help.textContent=(location.hash==='#timer-help'?'No se pudo abrir el puente Android. Instálalo con el enlace de abajo o configura Reloj manualmente. ':'')+'Activa cada temporizador y verifica que esté corriendo en Reloj. Bitácora no puede confirmarlo ni cancelarlo por ti.';box.appendChild(help);
+      entries.forEach(function(e){
+        var row=document.createElement('div');row.className='native-timer-row';
+        var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
+        var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Solicitud enviada · revisar Reloj':'Activar en Reloj (Android)';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
+        link.addEventListener('click',function(){nativeTimerData.sent[e.id]={at:e.at,label:e.label};saveNativeTimers();nativeTimerRows='';});row.appendChild(link);
+        var copy=document.createElement('button');copy.className='btn-secondary';copy.textContent='Copiar tiempo';copy.type='button';copy.onclick=function(){copyNativeTimer(e.id);};row.appendChild(copy);box.appendChild(row);
+      });
+      stale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
+      var install=document.createElement('a');install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk';install.textContent='Instalar puente Android (una vez)';box.appendChild(install);
+      var manual=document.createElement('p');manual.textContent='Sin el puente: abre Reloj → Temporizador y usa el tiempo restante que aparece aquí. No hace falta conectar Google para estos tiempos.';box.appendChild(manual);
+    }
+    entries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
+  }
+  function copyNativeTimer(id){
+    var entry=nativeTimerDesired().find(function(e){return e.id===id;});if(!entry){showToast('Este plazo ya terminó o cambió.');return;}
+    var text=fmtMS(Math.ceil((entry.at-nowMs())/1000))+' · '+entry.label;
+    if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(function(){showToast('Copiado: '+text);}).catch(function(){showToast('Configura en Reloj: '+text);});
+    else showToast('Configura en Reloj: '+text);
+  }
+  function toggleNativeAuto(){
+    nativeTimerData.autoLaunch=!nativeTimerData.autoLaunch;saveNativeTimers();
+    document.querySelectorAll('[data-action="native-auto"]').forEach(function(b){b.setAttribute('aria-pressed',String(!!nativeTimerData.autoLaunch));b.textContent='Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no');});
+    showToast(nativeTimerData.autoLaunch?'Instala primero el puente. Los tiempos cortos que actives con un toque se enviarán a Reloj.':'Temporizadores manuales: usa Activar en Reloj en la tarjeta.');
+  }
+  function launchNativeTimer(url){location.assign(url);}
+  function maybeOpenNativeTimer(key){
+    if(!nativeTimerData.autoLaunch||!/Android/i.test(navigator.userAgent)||!navigator.userActivation||!navigator.userActivation.isActive)return false;
+    var entry=nativeTimerDesired().find(function(e){return e.key===key;});if(!entry||nativeTimerData.sent[entry.id])return false;
+    nativeTimerData.sent[entry.id]={at:entry.at,label:entry.label};saveNativeTimers();nativeTimerRows='';
+    launchNativeTimer(nativeTimerIntent(entry));return true;
+  }
+  function testNativeTimer(){nativeTimerData.testAt=nowMs()+180000;saveNativeTimers();nativeTimerRows='';updateNativeTimers();showToast('Prueba preparada: pulsa Activar en Reloj y verifica el temporizador.');}
+
   /* ===================== Avisos externos: Google Calendar ===================== */
   var CAL_SCOPE='https://www.googleapis.com/auth/calendar.app.created';
   var CAL_STORAGE='bitacora_calendar_v1',calendarTimer=null,calendarBusy=false,calendarAgain=false;
-  var calendarAuth=null,calendarGeneration=0,calendarError='',calendarDirty=true,calendarLastCheck=0,calendarTestRequested=false;
+  var calendarAuth=null,calendarGeneration=0,calendarError='',calendarDirty=true,calendarLastCheck=0;
   var calendarSession=readCalendarSession();
   function readCalendarSession(){
     try{var v=JSON.parse(localStorage.getItem(CAL_STORAGE)||'null');
@@ -4280,9 +4352,9 @@ function defaultState(){
     if(calendarAuth)return 'Completa la autorización de Google Calendar…';
     if(calendarError)return '⚠ '+calendarError;
     if(calendarBusy)return 'Guardando avisos en Google Calendar…';
-    if(!calendarTokenValid())return '⚠ '+(calendarSession.email?'Renueva Calendar para guardar cambios. Los avisos ya guardados permanecen.':'Conecta Google Calendar: todavía no se están guardando tus avisos.');
+    if(!calendarTokenValid())return '⚠ '+(calendarSession.email?'Renueva Calendar para guardar cambios. Los avisos ya guardados permanecen.':'Calendar no conectado para horarios lejanos. Los tiempos cortos se activan en Reloj.');
     if(calendarDirty)return 'Cambios pendientes de guardar en Calendar.';
-    return '✓ Avisos guardados en Calendar · rutinas: 30 días · '+calendarSession.email;
+    return '✓ Horarios lejanos guardados en Calendar · rutinas: 30 días · '+calendarSession.email;
   }
   function updateCalendarUI(){
     var el=document.getElementById('calendarAlarmStatus'),btn=document.getElementById('calendarAlarmConnect');
@@ -4318,13 +4390,8 @@ function defaultState(){
     }
   }
   var calendarLastSilent=0;
-  /* 2. Renovación silenciosa del token (dura 1 h) mientras la app está abierta. */
-  function maybeRefreshCalendarToken(){
-    if(!calendarSession.email||calendarAuth)return;
-    if(calendarSession.expiry>Date.now()+300000)return;
-    if(Date.now()-calendarLastSilent<120000)return;
-    calendarLastSilent=Date.now();connectCalendar(true,true);
-  }
+  /* GIS requiere gesto del usuario: caducar no abre ventanas en segundo plano. */
+  function maybeRefreshCalendarToken(){if(!calendarTokenValid())updateCalendarUI();}
   function connectCalendar(silent,force){
     silent=silent===true;
     if(calendarAuth)return;
@@ -4349,7 +4416,6 @@ function defaultState(){
             clearTimeout(attempt.timer);
             calendarSession.email=info.email;calendarSession.token=response.access_token;calendarSession.expiry=Date.now()+lifetime*1000;
             calendarAccount();
-            if(calendarTestRequested){calendarSession.testAt=nowMs()+3*60000;calendarTestRequested=false;}
             saveCalendarSession();calendarAuth=null;calendarError='';queueCalendarSync();
           }catch(e){fail(e.name==='AbortError'?'No se pudo comprobar tu cuenta a tiempo. Vuelve a conectar.':e.message);}
         },error_callback:function(e){
@@ -4375,25 +4441,20 @@ function defaultState(){
   function calendarDesired(){
     var result={},now=nowMs(),tr=state.tracking||{},c=state.coins||{};
     function add(key,title,at,minutes,description){
-      if(!Number.isFinite(at)||at<=now)return;
+      if(!useCalendarForAlarm(key,at))return;
       result[key]={at:at,body:{id:calendarEventId(key+':'+at),status:'confirmed',summary:'Bitácora · '+title,
         description:(description||'Aviso de Bitácora. Abre la aplicación para continuar.')+'\n'+location.origin+location.pathname,
         start:{dateTime:new Date(at).toISOString(),timeZone:calendarTz()},end:{dateTime:new Date(at+60000).toISOString(),timeZone:calendarTz()},
         reminders:{useDefault:false,overrides:(minutes||[0]).filter(function(m){return at-m*60000>now;}).map(function(m){return {method:'popup',minutes:m};})},
-        extendedProperties:{private:{bitacora:'alarm-v1',key:key}}}};
+        extendedProperties:{private:{bitacora:'hybrid-v2',key:key}}}};
     }
-    add('break','Terminó tu tiempo libre',c.breakUntil);
     if(tr.status!=='inactive')add('session','Terminó tu sesión',tr.sessionEndsAt);
-    var idleAt=c.breakUntil>now?c.breakUntil+600000:tr.startTime?tr.startTime+600000:0;
-    if(tr.status==='thinking'&&idleAt&&(!tr.sessionEndsAt||idleAt<tr.sessionEndsAt))add('thinking','10 minutos en el andén: elige una tarea',idleAt);
     if(tr.status==='task'&&tr.startTime&&tr.targetLimit&&!breakActive()){
       var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
       var end=tr.startTime+(tr.targetLimit-base)*1000;
       add('running-task','Terminó el tiempo de tu tarea',end);
-      if(!tr.followKey)add('task-grace','Tiempo de tarea excedido en 10 minutos',end+600000);
+
     }
-    Object.keys(tr.until||{}).forEach(function(k){if(tr[k])add('difficulty:'+k,'Terminó el multiplicador de '+k,tr.until[k]);});
-    if(state.rpg)add('booster','Terminó tu duplicador de monedas',state.rpg.coinBoostUntil);
     var dates=new Set(),today=todayStr();
     /* Las rutinas se preparan 30 días por adelantado y se renuevan al abrir la app. */
     for(var day=0;day<30;day++){
@@ -4416,7 +4477,7 @@ function defaultState(){
         var entries=follow&&Object.values(follow.entries||{}),hasFollow=entries&&entries.some(function(e){return e.selected&&e.taskId===t.id&&e.time;});
         if(!hasFollow){
           var plannedAt=calendarAt(ds,getReminder(ds,t.id));
-          add('reminder:'+ds+':'+t.id,t.text,plannedAt,[30,15,10,5,0]);
+          add('reminder:'+ds+':'+t.id,t.text,plannedAt,[15,0]);
           var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
           if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
             add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,plannedAt+(limit-spent)*1000);
@@ -4428,14 +4489,10 @@ function defaultState(){
       Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
         if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
         var at=calendarAt(ds,e.time),key='follow:'+ds+':'+e.key;
-        add(key,e.text,at,[30,15,10,5,0],'A 30 minutos: confirma o cambia la hora entrando en Bitácora. Los demás avisos recuerdan tu compromiso.');
-        /* Conserva los avisos de 3, 2 y 1 min sin superar cinco por evento. */
-        [3,2,1].forEach(function(m){add(key+':near:'+m,'Faltan '+m+' min · '+e.text,at-m*60000);});
+        add(key,e.text,at,[15,0],'Aviso previo a 15 minutos y a la hora fijada. Abre Bitácora para confirmar o cambiar tu compromiso.');
         if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);
       });
     });
-    /* Un aviso de prueba solicitado explícitamente, no generado por cada reintento. */
-    if(calendarSession.testAt)add('test','Prueba de aviso de Calendar',calendarSession.testAt);
     return result;
   }
   async function syncCalendarAlarms(){
@@ -4505,12 +4562,8 @@ function defaultState(){
       if(!ev){delete account.events[next.key];saveCalendarSession();say('El evento no existe en Google. Se vuelve a crear.');queueCalendarSync();return;}
       var ov=(ev.reminders&&ev.reminders.overrides)||[];
       var when=new Date((ev.start&&ev.start.dateTime)||next.at).toLocaleString();
-      say('Próximo aviso: '+(ev.summary||next.key)+'\nHora en Google (zona '+calendarTz()+'): '+when+'\nNotificaciones: '+(ov.length?ov.map(function(m){return m.minutes+' min antes ('+m.method+')';}).join(', '):'NINGUNA: este evento no avisará')+'\nSi esto es correcto y no suena, el problema está en el teléfono (batería, notificaciones o autoinicio de Calendar).');
+      say('Próximo aviso: '+(ev.summary||next.key)+'\nHora en Google (zona '+calendarTz()+'): '+when+'\nNotificaciones: '+(ov.length?ov.map(function(m){return m.minutes+' min antes ('+m.method+')';}).join(', '):'NINGUNA: este evento no avisará')+'\nGoogle confirmó el evento, pero no confirma su entrega al teléfono. Revisa la sincronización, los permisos, el sonido y la batería de Calendar.');
     }catch(e){say(e.message||'No se pudo verificar.');}
-  }
-  function testCalendarAlarm(){
-    if(!calendarTokenValid()){calendarTestRequested=true;connectCalendar();return;}
-    calendarSession.testAt=nowMs()+3*60000;saveCalendarSession();queueCalendarSync();showToast('Preparando una prueba en Calendar para dentro de 3 minutos. Comprueba el estado de guardado.');
   }
   document.addEventListener('visibilitychange',function(){if(!document.hidden){maybeRefreshCalendarToken();queueCalendarSync();}});
   window.addEventListener('online',queueCalendarSync);
@@ -4537,7 +4590,8 @@ function defaultState(){
   function scheduleTodayReminders(){queueCalendarSync();}
   function exportToIcs(taskText,ds,timeStr){
     if(!timeStr){showToast('Primero guarda una hora para esta tarea.');return;}
-    if(calendarTokenValid()){queueCalendarSync();showToast('Aviso de «'+taskText+'» enviado a Calendar para las '+timeStr+'.');}
+    if(calendarAt(ds,timeStr)-nowMs()<SHORT_ALARM_MS){updateNativeTimers();showToast('Si no estaba guardado en Calendar, activa este plazo corto en la tarjeta de Reloj.');return;}
+    if(calendarTokenValid()){queueCalendarSync();showToast('Aviso pendiente de guardar en Calendar. Comprueba su confirmación arriba.');}
     else connectCalendar();
   }
 
@@ -5779,7 +5833,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       if(!entry.time||entry.autoStartedAt)return;
       var left=(followTimeAt(ds,entry.time)-now)/60000;
       if(left>30)return;
-      var stage=left<=0?'due':[1,2,3,5,10,15,30].find(function(n){return left<=n;});
+      var stage=left<=0?'due':left<=15?15:30;
       if(stage===30&&!entry.notices[30]){entry.confirmationPending=true;followPromptDue=true;}
       notifyFollow(entry,ds,String(stage),stage==='due'?'Es la hora programada'+(breakActive()?' · espera a que termine tu descanso':tr.status==='inactive'?' · enciende tu sesión':' · lista para ejecutar'):'Faltan '+stage+' minutos. '+(stage===30?'Confirma o cambia la hora':'Se ejecutará a las '+entry.time));
     });
@@ -5798,7 +5852,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     var f=followState(),day=f.enabled?syncFollowDay():f.days[followToday()],entries=day?Object.values(day.entries):[];
     var selected=entries.filter(function(e){return e.selected&&followAvailable(followToday(),e);});
     return '<section class="block follow-panel"><div class="block-title">Seguimiento de hoy</div><button type="button" class="btn-secondary" role="switch" aria-checked="'+f.enabled+'" data-action="follow-toggle">'+(f.enabled?'🟢 Desactivar seguimiento':'⚪ Activar seguimiento')+'</button>'+
-      '<p class="archive-help">Tu lista de compromisos dentro de las tareas de hoy. Las tareas principales se incluyen automáticamente; las subtareas solo si las eliges. Avisos de Calendar a 30, 15, 10, 5, 3, 2 y 1 minutos y a la hora fijada. Abre Bitácora desde el aviso para confirmar o cambiar el horario. La ejecución respeta los descansos y espera si ya estás trabajando en otra tarea.</p>'+
+      '<p class="archive-help">Tu lista de compromisos dentro de las tareas de hoy. Las tareas principales se incluyen automáticamente; las subtareas solo si las eliges. Un aviso previo de Calendar a 15 minutos y otro a la hora fijada, si se agendó con 30 minutos de margen. Los plazos cortos se activan en Reloj. Abre Bitácora desde el aviso para confirmar o cambiar el horario. La ejecución respeta los descansos y espera si ya estás trabajando en otra tarea.</p>'+
       '<p class="archive-help">Al cerrar el día (00:00), solo los compromisos con una hora guardada y sin completar cuestan <b>5 🪙 por tarea principal</b>, una sola vez. Las tareas sin hora y las subtareas que no elegiste no se cobran. Marcar completada basta: no se exige evidencia para evitar la multa. Puedes quitar un compromiso antes de iniciarlo; desactivarlo o quitarlo después de empezar no cancela esa obligación. Si falta saldo, el resto queda pendiente.</p>'+
       ((coinState().followPenaltyDue||0)>0?'<p style="color:var(--missed)">Penalizaciones pendientes: '+coinState().followPenaltyDue+' 🪙</p>':'')+
       (f.enabled?'<details class="follow-picker" '+(followPickerOpen?'open':'')+'><summary>Elegir tareas y añadir subtareas</summary>'+entries.filter(function(e){return followAvailable(followToday(),e);}).map(function(e){return '<label><input type="checkbox" data-action="follow-select" data-key="'+escapeHtml(e.key)+'" '+(e.selected?'checked':'')+' /> '+(e.subId?'↳ ':'')+escapeHtml(e.text)+(e.subId?' <small>('+escapeHtml(e.parentText)+')</small>':'')+'</label>';}).join('')+'</details><div id="followSelectedList">'+(!selected.length?'<p class="archive-help">No hay tareas en tu lista. Puedes añadir tareas de hoy y seleccionarlas aquí.</p>':'')+
@@ -5829,7 +5883,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">📅 Probar aviso de Calendar (3 min)</button> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Los avisos guardados los entrega Google Calendar aunque cierres Bitácora. Habilita la sincronización y el sonido de Calendar en tu teléfono. Las rutinas se preparan para los próximos 30 días y se renuevan al abrir la app. Guardado en Google no confirma que el teléfono ya lo haya sincronizado.</p></section>' +
+      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">⏱ Probar temporizador del celular (3 min)</button> <button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button> <a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk">Instalar puente Android</a> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Tiempos de hasta 30 minutos: activa el temporizador de Reloj desde la tarjeta. Requiere instalar el puente Android una vez o configurar Reloj manualmente. Horarios con al menos 30 minutos de margen: Calendar, sin garantía de entrega exacta. No hay avisos repetidos cada 10 minutos. Comprueba siempre el sonido del celular.</p></section>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +
@@ -7969,6 +8023,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       openViewEvidenceModal(gparts[0], gparts.slice(1).join("_"));
 
     } else if(action === "calendar-connect"){connectCalendar();
+    } else if(action === "native-auto"){toggleNativeAuto();
     } else if(action === "enable-alarm"){enableAlarm();
     } else if(action === "verify-calendar"){verifyCalendarAlarms();
     } else if(action === "edit-viewed-evidence"){

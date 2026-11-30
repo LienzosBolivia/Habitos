@@ -15,7 +15,11 @@ function openApp(){
   const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
-      connectCalendar,calendarDesired,syncCalendarAlarms,calendarEventId,calendarAt,calendarStatus,testCalendarAlarm,
+      toggleNativeAuto,maybeOpenNativeTimer,
+      setNativeLaunch(fn){launchNativeTimer=fn;},
+      nativeTimerDesired,nativeTimerIntent,updateNativeTimers,testNativeTimer,useCalendarForAlarm,calendarHasAlarm,
+      get nativeTimers(){return nativeTimerData;},
+      connectCalendar,calendarDesired,syncCalendarAlarms,calendarEventId,calendarAt,calendarStatus,
       get calendar(){return calendarSession;},get calendarError(){return calendarError;},
       setCalendar(v){calendarSession=v;},
       init,initDB,defaultState,persist,storageGet,storageSet,dbSet,dbGet,dbReadAllWithCursor,
@@ -620,10 +624,10 @@ test('follow queues collisions and never interrupts another task or a paid break
 
 test('follow emits one notification per threshold, supports confirmation and resets notices on reschedule',()=>fixture(async({a})=>{
   const notices=[];a.setFollowAlarm((key,text)=>notices.push({key,text}));const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','');
-  for(const [time,stage] of [['10:30','30'],['10:45','15'],['10:50','10'],['10:55','5'],['10:57','3'],['10:58','2'],['10:59','1']]){
+  for(const [time,stage] of [['10:30','30'],['10:45','15']]){
     clock.now=a.followTimeAt(ds,time);a.followTick();a.followTick();assert.ok(day.entries[key].notices[stage]);if(stage==='30')a.confirmFollowTime();
   }
-  assert.equal(notices.length,7);a.closeFollowPrompt();a.saveFollowPlan(key,'11:30','5');assert.deepEqual(plain(day.entries[key].notices),{});
+  assert.equal(notices.length,2);a.closeFollowPrompt();a.saveFollowPlan(key,'11:30','5');assert.deepEqual(plain(day.entries[key].notices),{});
 }));
 
 test('missing follow time is requested again on return and dismissing does not reopen every second',()=>fixture(async({w,a})=>{
@@ -818,48 +822,49 @@ function calendarFetch(w,handler){
   const calls=[];w.fetch=async(url,options={})=>{const call={url,method:options.method||'GET',body:options.body?JSON.parse(options.body):null,auth:options.headers?.Authorization};calls.push(call);const value=handler?await handler(call):undefined;return value||new Response(JSON.stringify({id:call.body?.id||'calendar-1'}),{status:200,headers:{'Content-Type':'application/json'}});};return calls;
 }
 
-test('Calendar pre-schedules break, session, idle and task limits with zero-minute native reminders',()=>fixture(async({a,w})=>{
-  const now=Date.parse('2026-11-28T14:00:00-04:00');a.setNow(()=>now);
+test('hybrid routing uses Reloj for short breaks and task durations, Calendar for long sessions, with no idle spam',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();a.setNow(()=>now);
   await a.seed({coins:{balance:5,breakUntil:now+180000},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});
-  let desired=a.calendarDesired();assert.equal(desired.break.at,now+180000);assert.equal(desired.thinking.at,now+780000);
-  assert.equal(desired.session.at,now+3600000);assert.deepEqual(plain(desired.break.body.reminders),{useDefault:false,overrides:[{method:'popup',minutes:0}]});
+  let desired=a.calendarDesired();assert.equal(desired.break,undefined);assert.equal(desired.thinking,undefined);assert.equal(desired.session.at,now+3600000);
+  assert.equal(a.nativeTimerDesired().find(x=>x.key==='break').at,now+180000);
   a.state.coins.breakUntil=0;a.state.tracking={status:'task',taskId:'t',taskDs:a.todayStr(),startTime:now,targetLimit:600,autoStartEnabled:false};
-  a.state.timeLog[a.todayStr()]={tasks:{t:120}};desired=a.calendarDesired();assert.equal(desired['running-task'].at,now+480000);assert.equal(desired['task-grace'].at,now+1080000);
-  a.state.tracking.status='thinking';assert.equal(a.calendarDesired()['running-task'],undefined);
+  a.state.timeLog[a.todayStr()]={tasks:{t:120}};desired=a.calendarDesired();assert.equal(desired['running-task'],undefined);assert.equal(desired['task-grace'],undefined);
+  assert.equal(a.nativeTimerDesired().find(x=>x.key==='running-task').at,now+480000);
+  a.state.tracking.status='thinking';assert.equal(a.nativeTimerDesired().find(x=>x.key==='running-task'),undefined);
 }));
 
 test('Calendar creates once, confirms only success, updates one ID and cancels future removed alarms',()=>fixture(async({a,w})=>{
-  const now=a.nowMs();await a.seed({coins:{balance:5,breakUntil:now+180000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  const now=a.nowMs();await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});calendarFixture(a,w);const calls=calendarFetch(w);
   await a.syncCalendarAlarms();assert.match(a.calendarStatus(),/^✓/);assert.equal(calls.length,1);const id=calls[0].body.id;
   assert.match(id,/^[a-v0-9]{5,1024}$/);assert.equal(calls[0].auth,'Bearer calendar-token');
   await a.syncCalendarAlarms();assert.equal(calls.length,1);
-  a.state.coins.breakUntil=now+600000;await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'PUT');assert.equal(calls.at(-1).body.id,id);
-  a.state.coins.breakUntil=0;await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'DELETE');assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,0);
+  a.state.tracking.sessionEndsAt=now+7200000;await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'PUT');assert.equal(calls.at(-1).body.id,id);
+  a.state.tracking.status="inactive";await a.syncCalendarAlarms();assert.equal(calls.at(-1).method,'DELETE');assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,0);
 }));
 
 test('Calendar ambiguous insert retries same ID and replaces conflicting event instead of duplicating',()=>fixture(async({a,w})=>{
-  await a.seed({coins:{breakUntil:a.nowMs()+180000}});calendarFixture(a,w);
+  await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:a.nowMs()+3600000}});calendarFixture(a,w);
   let failed=false;const calls=calendarFetch(w,call=>{if(call.method==='POST'&&!failed){failed=true;throw new Error('Network lost after server saved');}if(call.method==='POST')return new Response('{}',{status:409});});
   await a.syncCalendarAlarms();assert.doesNotMatch(a.calendarStatus(),/^✓/);const id=calls[0].body.id;
   await a.syncCalendarAlarms();assert.equal(calls[1].body.id,id);assert.equal(calls[2].method,'PUT');assert.equal(calls[2].body.id,id);assert.match(a.calendarStatus(),/^✓/);
 }));
 
 test('Calendar expired authorization does not claim success or open a popup automatically',()=>fixture(async({a,w})=>{
-  await a.seed({coins:{breakUntil:a.nowMs()+180000}});calendarFixture(a,w);const calls=calendarFetch(w,()=>new Response('{}',{status:401}));
+  await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:a.nowMs()+3600000}});calendarFixture(a,w);const calls=calendarFetch(w,()=>new Response('{}',{status:401}));
   await a.syncCalendarAlarms();assert.equal(calls.length,1);assert.equal(a.calendar.expiry,0);assert.match(a.calendarStatus(),/caducó/);
   await a.syncCalendarAlarms();assert.equal(calls.length,1);assert.doesNotMatch(a.calendarStatus(),/^✓/);
 }));
 
 test('Calendar retains failed cancellations for retry and avoids immediate deletion after an alarm',()=>fixture(async({a,w})=>{
-  let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});calendarFixture(a,w);const calls=calendarFetch(w);
-  await a.syncCalendarAlarms();now+=180001;a.state.coins.breakUntil=0;await a.syncCalendarAlarms();assert.equal(calls.length,1);
-  now+=86400000;let fail=true;calendarFetch(w,()=>fail?new Response('{}',{status:503}):new Response(null,{status:204}));
+  let now=a.nowMs();a.setNow(()=>now);await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();now+=3600001;a.state.tracking.status="inactive";await a.syncCalendarAlarms();assert.equal(calls.length,1);
+  now+=86400000;let fail=true;calendarFetch(w,()=>fail?new Response('{}',{status:403}):new Response(null,{status:204}));
   await a.syncCalendarAlarms();assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,1);assert.doesNotMatch(a.calendarStatus(),/^✓/);
   fail=false;await a.syncCalendarAlarms();assert.equal(Object.keys(a.calendar.accounts['player@example.com'].events).length,0);
 }));
 
 test('Calendar creates a dedicated calendar and keeps tokens out of backups',()=>fixture(async({a,w})=>{
-  await a.seed({coins:{breakUntil:a.nowMs()+180000}});const session=calendarFixture(a,w);session.accounts[session.email].id='';a.setCalendar(session);w.localStorage.setItem('bitacora_calendar_v1',JSON.stringify(session));
+  await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:a.nowMs()+3600000}});const session=calendarFixture(a,w);session.accounts[session.email].id='';a.setCalendar(session);w.localStorage.setItem('bitacora_calendar_v1',JSON.stringify(session));
   const calls=calendarFetch(w);await a.syncCalendarAlarms();assert.equal(calls[0].url,'https://www.googleapis.com/calendar/v3/calendars');assert.equal(calls[0].body.summary,'Bitácora — Avisos');
   assert.equal(calls[1].method,'POST');const backup=JSON.stringify(await a.buildMasterBackupJSON());assert.ok(!backup.includes('calendar-token'));assert.ok(!backup.includes('player@example.com'));
 }));
@@ -868,15 +873,15 @@ test('Calendar schedules future dated tasks, 30 days of habits, and removes comp
   const now=Date.parse('2026-11-28T10:00:00-04:00');a.setNow(()=>now);const ds=a.todayStr(),future=a.addDays(ds,60);
   await a.seed({habits:[{id:'h',text:'Lectura',createdAt:ds,time:'23:00'}],oneoff:[{id:'once',text:'Trámite',date:future}],reminders:{[future+'|once']:'12:00'}});
   let desired=a.calendarDesired();assert.equal(Object.keys(desired).filter(k=>k.startsWith('reminder:')&&k.endsWith(':h')).length,30);
-  assert.ok(desired['reminder:'+future+':once']);assert.equal(desired['reminder:'+future+':once'].body.reminders.overrides.length,5);
+  assert.ok(desired['reminder:'+future+':once']);assert.equal(desired['reminder:'+future+':once'].body.reminders.overrides.length,2);
   a.state.log[future]={once:true};assert.equal(a.calendarDesired()['reminder:'+future+':once'],undefined);
 }));
 
-test('Calendar follow preserves all countdown stages and never schedules unselected subtasks',()=>fixture(async({a,w})=>{
+test('Calendar follow keeps only important notices and never schedules unselected subtasks',()=>fixture(async({a,w})=>{
   const {ds,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','15');
   let desired=a.calendarDesired(),prefix='follow:'+ds+':'+key;
-  assert.ok(desired[prefix]);assert.equal(desired[prefix].body.reminders.overrides.length,5);
-  for(const minute of [3,2,1])assert.ok(desired[prefix+':near:'+minute]);assert.ok(desired[prefix+':end']);
+  assert.ok(desired[prefix]);assert.equal(desired[prefix].body.reminders.overrides.length,2);
+  for(const minute of [3,2,1])assert.equal(desired[prefix+':near:'+minute],undefined);assert.ok(desired[prefix+':end']);
   assert.ok(!Object.keys(desired).some(k=>k.includes('undefined')));
   a.selectFollowEntry(key,false);desired=a.calendarDesired();assert.ok(!Object.keys(desired).some(k=>k.startsWith(prefix)));
 }));
@@ -889,10 +894,50 @@ test('Calendar authorizes from first click, checks scope and isolates Google acc
   await config.callback({access_token:'new-calendar-token',expires_in:3600});assert.equal(a.calendar.email,'second@example.com');assert.equal(a.calendar.accounts['second@example.com'].id,'');assert.equal(a.calendar.accounts['player@example.com'].id,'calendar-1');
 }));
 
-test('Calendar inserts every new deadline independently and keeps its own server receipt',()=>fixture(async({a,w})=>{
-  const now=a.nowMs();await a.seed({coins:{breakUntil:now+180000},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});calendarFixture(a,w);const calls=calendarFetch(w);
-  await a.syncCalendarAlarms();assert.equal(calls.length,3);assert.equal(new Set(calls.map(c=>c.body.id)).size,3);
+test('Calendar inserts separate long task and session deadlines with independent receipts',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();await a.seed({tracking:{status:'task',taskId:'t',taskDs:a.todayStr(),startTime:now,targetLimit:3600,sessionEndsAt:now+7200000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();assert.equal(calls.length,2);assert.equal(new Set(calls.map(c=>c.body.id)).size,2);
   const records=a.calendar.accounts['player@example.com'].events;
   for(const key of Object.keys(records))assert.equal(records[key].id,a.calendarEventId(key+':'+records[key].at));
-  await a.syncCalendarAlarms();assert.equal(calls.length,3);
+  await a.syncCalendarAlarms();assert.equal(calls.length,2);
+}));
+
+test('a Calendar event already saved in advance stays in Calendar when fewer than thirty minutes remain',()=>fixture(async({a,w})=>{
+  let now=a.nowMs();a.setNow(()=>now);await a.seed({tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});calendarFixture(a,w);const calls=calendarFetch(w);
+  await a.syncCalendarAlarms();now+=2400000;assert.ok(a.calendarDesired().session);assert.ok(!a.nativeTimerDesired().some(e=>e.key==='session'));
+  await a.syncCalendarAlarms();assert.equal(calls.length,1);
+}));
+
+test('native clock handoff uses an absolute deadline, encoded label and no false confirmation',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});
+  const entry=a.nativeTimerDesired().find(e=>e.key==='break');entry.label='Pase & descanso #1';const uri=a.nativeTimerIntent(entry);
+  assert.match(uri,/scheme=bitacora-timer/);assert.match(uri,/package=com.lienzosbolivia.bitacoratimer/);assert.ok(Math.abs(Number(new URL(uri.split('#')[0]).searchParams.get('at'))-(Date.now()+entry.at-a.nowMs()))<1000);assert.ok(uri.includes(encodeURIComponent(entry.label)));
+  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/no puede confirmarlo ni cancelarlo/);assert.ok(!box.textContent.includes('activado correctamente'));
+}));
+
+test('native timer cancellation remains visible and acknowledging it never changes coins',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();await a.seed({coins:{balance:7},tracking:{status:'task',taskId:'t',taskDs:a.todayStr(),startTime:now,targetLimit:600,sessionEndsAt:now+3600000}});
+  const entry=a.nativeTimerDesired().find(e=>e.key==='running-task');a.nativeTimers.sent[entry.id]={at:entry.at,label:entry.label};
+  a.pauseTask();a.updateNativeTimers();const panel=w.document.querySelector('#nativeTimerPanel');assert.match(panel.textContent,/Cancela el temporizador anterior en Reloj/);
+  [...panel.querySelectorAll('button')].find(b=>b.textContent==='Ya lo cancelé').click();assert.equal(a.state.coins.balance,7);assert.ok(!a.nativeTimers.sent[entry.id]);
+}));
+
+test('native timer test requires no Google login and does not silently create Calendar events',()=>fixture(async({a,w})=>{
+  await a.seed();const calls=calendarFetch(w);a.testNativeTimer();assert.ok(a.nativeTimerDesired().some(e=>e.key==='native-test'));assert.equal(a.calendarDesired().test,undefined);assert.equal(calls.length,0);
+}));
+
+test('optional Android auto handoff uses the purchase gesture once and cannot run from a background tick',()=>fixture(async({a,w})=>{
+  const now=a.nowMs();await a.seed({coins:{balance:5},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+3600000}});
+  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});const activation={isActive:true};Object.defineProperty(w.navigator,'userActivation',{value:activation});
+  const requests=[];a.setNativeLaunch(uri=>requests.push(uri));a.toggleNativeAuto();a.useCoin();assert.equal(requests.length,1);assert.equal(a.state.coins.balance,4);
+  a.useCoin();assert.equal(requests.length,1);assert.equal(a.state.coins.balance,4);
+  a.state.coins.breakUntil=now+600000;activation.isActive=false;assert.equal(a.maybeOpenNativeTimer('break'),false);assert.equal(requests.length,1);
+}));
+
+test('short reminders and planned finishes also work across midnight',()=>fixture(async({a})=>{
+  const ds=a.todayStr(),tomorrow=a.addDays(ds,1),now=a.calendarAt(ds,'23:50');a.setNow(()=>now);
+  await a.seed({oneoff:[{id:'night',text:'Tarea de madrugada',date:tomorrow}],reminders:{[tomorrow+'|night']:'00:05'},timeLog:{[tomorrow]:{tasks:{night:0},taskLimits:{night:300}}}});
+  const entries=a.nativeTimerDesired();assert.equal(entries.find(e=>e.key==='reminder:'+tomorrow+':night').at,now+900000);
+  assert.equal(entries.find(e=>e.key==='planned-end:'+tomorrow+':night').at,now+1200000);
+  assert.equal(a.calendarDesired()['reminder:'+tomorrow+':night'],undefined);
 }));
