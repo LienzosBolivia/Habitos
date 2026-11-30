@@ -1,0 +1,38 @@
+name: Compilar puente de temporizadores Android
+on:
+  workflow_dispatch:
+  push:
+    paths: ['android-timer/**', '.github/workflows/android-timer.yml']
+  pull_request:
+    paths: ['android-timer/**', '.github/workflows/android-timer.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle -p android-timer :app:assembleDebug :app:lintDebug --no-daemon
+      - run: cp android-timer/app/build/outputs/apk/debug/app-debug.apk bitacora-temporizador-1.0.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bitacora-temporizador-android
+          path: bitacora-temporizador-1.0.0.apk
+      - name: Publicar instalador
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view timer-bridge-v1.0.0 >/dev/null 2>&1; then
+            gh release create timer-bridge-v1.0.0 bitacora-temporizador-1.0.0.apk --target "$GITHUB_SHA" --title 'Bitácora · Temporizador Android 1.0.0' --notes 'Puente Android para crear temporizadores en Reloj desde Bitácora. No accede a cuentas, datos de hábitos ni internet. Instalación manual; verifica el temporizador y su sonido en tu teléfono. APK de distribución directa firmado con clave de depuración, sin publicación en Play Store.'
+          fi
