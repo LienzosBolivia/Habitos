@@ -4333,18 +4333,29 @@ function defaultState(){
     if(window.isImportingBackup||!dataReady)return true;
     try{
       var bytes=new Uint8Array(16);crypto.getRandomValues(bytes);var nonce=Array.from(bytes).map(function(x){return x.toString(16).padStart(2,'0');}).join('');
-      var freeze=action.kind!=='custom'&&action.kind!=='test';if(freeze)flushTime();
-      nativeRequest={nonce:nonce,seconds:seconds,label:String(label).slice(0,120),action:action,freeze:freeze,createdAt:Date.now(),previous:JSON.parse(JSON.stringify(state.tracking)),ready:false};
+      var freeze=action.kind!=='custom'&&action.kind!=='test',before=JSON.parse(JSON.stringify(state.tracking));
+      var dates=[before.taskDs,before.startTime?dateToStr(new Date(before.startTime)):null,todayStr(),action.ds].filter(function(ds){return /^\d{4}-\d{2}-\d{2}$/.test(ds||'');});
+      if(freeze)flushTime();
+      var logs={};dates.forEach(function(ds){if(state.timeLog[ds])logs[ds]=JSON.parse(JSON.stringify(state.timeLog[ds]));});
+      nativeRequest={nonce:nonce,seconds:seconds,label:String(label).slice(0,120),action:action,freeze:freeze,createdAt:Date.now(),previous:JSON.parse(JSON.stringify(state.tracking)),before:before,checkpoint:logs,ready:true};
+      /* Registro de intención síncrono: permite abrir Android dentro del gesto original. */
       saveNativeRequest();state.nativePendingNonce=nonce;
       if(freeze){state.tracking.nativeWaiting=nonce;state.tracking.startTime=null;}
-      persist().then(function(ok){
+      var saving=persist();
+      dispatchNativeRequest();
+      renderActiveTab();updateNativeTimers();syncTrainAudio();
+      saving.then(function(ok){
         if(!nativeRequest||nativeRequest.nonce!==nonce)return;
-        if(!ok){cancelNativeRequest(false);showToast('No se pudo guardar. No se gastó ninguna moneda.');return;}
-        nativeRequest.ready=true;saveNativeRequest();dispatchNativeRequest();updateNativeTimers();
+        if(!ok)showToast('Solicitud conservada. Pendiente de guardar en este dispositivo.');
+        updateNativeTimers();
       });
-      renderActiveTab();updateNativeTimers();syncTrainAudio();return true;
-    }catch(e){showToast('No se pudo preparar el temporizador. Tus monedas se conservan.');return true;}
+      return true;
+    }catch(e){
+      if(nativeRequest&&!nativeRequest.dispatchedAt){nativeRequest=null;try{saveNativeRequest();}catch(ignore){}}
+      showToast('No se pudo preparar el temporizador. Tus monedas se conservan.');return true;
+    }
   }
+
   async function cancelNativeRequest(openAndroid){
     var p=nativeRequest;if(!p)return;
     if(state.nativePendingNonce===p.nonce){
@@ -4409,14 +4420,29 @@ function defaultState(){
     else if(nativeWaiting()&&nativeRequest.ack)receiveNativeAck(nativeRequest.nonce,nativeRequest.ack.started,nativeRequest.ack.ends);
   }
   function recoverNativeRequest(){
-    if(nativeRequest&&state.nativePendingNonce!==nativeRequest.nonce){nativeRequest=null;saveNativeRequest();}
+    if(nativeRequest&&state.nativePendingNonce!==nativeRequest.nonce){
+      var p=nativeRequest,tr=state.tracking,fields=['status','taskId','subtaskId','taskDs','sessionEndsAt'];
+      function same(other){return other&&fields.every(function(k){return (tr[k]===undefined?null:tr[k])===(other[k]===undefined?null:other[k]);});}
+      if(!(state.nativeApplied&&state.nativeApplied[p.nonce])&&p.checkpoint&&!(state.nativePendingNonce||tr.nativeWaiting)&&(same(p.before)||same(p.previous))){
+        /* Recupera solo el tiempo acumulado; nunca sustituye saldo, inventario ni tareas. */
+        Object.keys(p.checkpoint).forEach(function(ds){
+          var saved=p.checkpoint[ds],current=state.timeLog[ds]||(state.timeLog[ds]={});
+          if(Number.isFinite(saved.thinking))current.thinking=Math.max(Number(current.thinking)||0,saved.thinking);
+          ['tasks','subtasks','bonus'].forEach(function(k){if(!saved[k])return;if(!current[k])current[k]={};Object.keys(saved[k]).forEach(function(id){if(Number.isFinite(saved[k][id]))current[k][id]=Math.max(Number(current[k][id])||0,saved[k][id]);});});
+        });
+        state.nativePendingNonce=p.nonce;
+        if(p.freeze){state.tracking=JSON.parse(JSON.stringify(p.previous));state.tracking.startTime=null;state.tracking.nativeWaiting=p.nonce;}
+      }else{nativeRequest=null;saveNativeRequest();}
+    }
     handleNativeReturn();
   }
   function renderNativeActivation(box){
     box.replaceChildren();box.hidden=false;
-    var title=document.createElement('strong');title.textContent=nativeRequest.ack?'⏱ Activado · guardando':'⏱ Esperando a Android';box.appendChild(title);
+    var title=document.createElement('strong');title.textContent=nativeRequest.ack?'⏱ Activado · guardando':'⏱ Abriendo temporizador…';box.appendChild(title);
     var name=document.createElement('p');name.textContent=nativeRequest.label+(nativeRequest.ack?'':' · sin iniciar');box.appendChild(name);
-    var start=document.createElement('button');start.className='btn-secondary';start.textContent=nativeRequest.ack?'Guardar':'Activar';start.dataset.action='native-dispatch';box.appendChild(start);
+    if(nativeRequest.ack||(nativeRequest.dispatchedAt&&Date.now()-nativeRequest.dispatchedAt>=10000)){
+      var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
+    }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
     var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
   }
@@ -4474,7 +4500,7 @@ function defaultState(){
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
     var box=document.getElementById('nativeTimerPanel');if(!box)return;
-    if(nativeWaiting()){var waitingSignature='waiting:'+nativeRequest.nonce+':'+nativeRequest.ready+':'+!!nativeRequest.ack;if(nativeTimerRows!==waitingSignature){renderNativeActivation(box);nativeTimerRows=waitingSignature;}return;}
+    if(nativeWaiting()){var waitingSignature='waiting:'+nativeRequest.nonce+':'+nativeRequest.ready+':'+!!nativeRequest.ack+':'+!!(nativeRequest.dispatchedAt&&Date.now()-nativeRequest.dispatchedAt>=10000);if(nativeTimerRows!==waitingSignature){renderNativeActivation(box);nativeTimerRows=waitingSignature;}return;}
     var entries=nativeTimerDesired(),now=nowMs(),stale=Object.keys(nativeTimerData.sent).filter(function(id){var e=nativeTimerData.sent[id];return e.at>now&&!entries.some(function(x){return x.id===id;});});
     Object.keys(nativeTimerData.sent).forEach(function(id){if(nativeTimerData.sent[id].at<now-86400000)delete nativeTimerData.sent[id];});
     var armed=Object.values(state.nativeArmed||{}).filter(function(e){return e.at>now;});

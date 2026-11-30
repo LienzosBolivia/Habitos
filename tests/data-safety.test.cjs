@@ -15,7 +15,7 @@ function openApp(){
   const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
-      cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,handleNativeReturn,refreshGoogleFromGesture,
+      cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,recoverNativeRequest,handleNativeReturn,refreshGoogleFromGesture,
       get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
       setNativeLaunch(fn){launchNativeTimer=fn;},
@@ -1016,9 +1016,10 @@ test('cancelling one confirmed timer waits for Android and leaves every other ti
   w.location.hash='alarm-cancelled='+first;a.handleNativeReturn();await wait();assert.equal(Object.keys(a.state.nativeArmed).length,1);assert.equal(Object.values(a.state.nativeArmed)[0].label,'Dos');
 }));
 
-test('a local save failure cannot launch Android or spend the pending coin',()=>fixture(async({a,w})=>{
-  const x=await androidFixture(a,w);a.setStorage(async()=>false);a.useCoin();for(let i=0;i<100&&a.nativeRequest;i++)await wait();
-  assert.equal(x.launches.length,0);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.nativeWaiting(),false);
+test('failure of the synchronous request record cannot launch Android or spend the coin',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w),set=w.Storage.prototype.setItem;
+  w.Storage.prototype.setItem=function(key,value){if(key==='bitacora_native_pending_v2')throw new Error('Storage full');return set.call(this,key,value);};
+  a.useCoin();assert.equal(x.launches.length,0);assert.equal(a.state.coins.balance,5);assert.equal(a.nativeWaiting(),false);
 }));
 
 test('automatic Google renewal respects distinct accounts and explicit disconnect',()=>fixture(async({a,w})=>{
@@ -1041,4 +1042,20 @@ test('different reminders with the same deadline are not merged or suppressed by
   const x=await androidFixture(a,w);a.beginNativeRequest({kind:'custom'},3600,'Recordatorio independiente');await x.ready();await x.ack();
   a.state.tracking.sessionEndsAt=x.now+3600000;assert.ok(a.calendarDesired().session);assert.equal(Object.keys(a.state.nativeArmed).length,1);
   a.beginNativeRequest({kind:'custom'},3600,'Otro recordatorio');await x.ready();await x.ack();assert.equal(Object.keys(a.state.nativeArmed).length,2);
+}));
+
+test('the original use-coin gesture opens Android before an asynchronous state save finishes',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w),write=a.storageSet;let release;
+  a.setStorage(()=>new Promise(resolve=>{release=resolve;}));a.useCoin();
+  assert.equal(x.launches.length,1);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);
+  assert.equal(w.document.querySelector('[data-action="native-dispatch"]'),null);
+  await wait();release(true);a.setStorage(write);await a.persist();
+}));
+
+test('a durable request restores its waiting state if Android opens before IndexedDB writes it',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w),raw=await a.storageGet('bitacora-app-data');a.useCoin();
+  const p=a.nativeRequest;const checkpoint=JSON.parse(JSON.stringify(p.checkpoint));
+  await a.persist();await a.storageSet('bitacora-app-data',raw);const oldState=a.state;a.init();for(let i=0;i<100&&a.state===oldState;i++)await wait();await wait();
+  assert.equal(a.state.nativePendingNonce,p.nonce);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);
+  await x.ack();assert.equal(a.state.coins.balance,4);assert.ok(checkpoint);
 }));
