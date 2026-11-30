@@ -12,7 +12,7 @@ final class NativeAlarms {
     static final String CHANNEL="bitacora_native_v2";
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("native_alarms_v2",Context.MODE_PRIVATE);}
     static JSONObject read(Context c,String id){try{return new JSONObject(prefs(c).getString(id,"{}"));}catch(Exception e){return new JSONObject();}}
-    static List<JSONObject> all(Context c){List<JSONObject> out=new ArrayList<>();for(String id:prefs(c).getAll().keySet()){JSONObject v=read(c,id);if(v.has("id"))out.add(v);}out.sort(Comparator.comparingLong(v->v.optLong("end")));return out;}
+    static List<JSONObject> all(Context c){List<JSONObject> out=new ArrayList<>();for(String id:prefs(c).getAll().keySet()){JSONObject v=read(c,id);if(v.has("id"))out.add(v);}Collections.sort(out,(a,b)->Long.compare(a.optLong("end"),b.optLong("end")));return out;}
     static Intent ring(Context c,String id){return new Intent(c,AlarmReceiver.class).setData(Uri.parse("bitacora-alarm://ring/"+id)).putExtra("id",id);}
     static PendingIntent pending(Context c,String id){return PendingIntent.getBroadcast(c,0,ring(c,id),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
     static PendingIntent show(Context c,String id){return PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class).setData(Uri.parse("bitacora-alarm://timer?op=status&id="+id)),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
@@ -20,9 +20,11 @@ final class NativeAlarms {
     static void register(Context c,JSONObject record){
         long end=record.optLong("end");if(end<=0)return;
         AlarmManager m=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        if(Build.VERSION.SDK_INT>=31&&!m.canScheduleExactAlarms())throw new SecurityException("Permite alarmas exactas en Ajustes.");
         m.setAlarmClock(new AlarmManager.AlarmClockInfo(end,show(c,record.optString("id"))),pending(c,record.optString("id")));
     }
     static JSONObject arm(Context c,String id,int seconds,String label)throws Exception{
+        if(!TimerRequest.validId(id)||seconds<0||seconds>86400)throw new IllegalArgumentException("Temporizador inválido");
         JSONObject old=read(c,id);if(old.has("id")&&old.optBoolean("armed"))return old;
         long start=old.has("id")?old.getLong("start"):System.currentTimeMillis();
         JSONObject v=new JSONObject().put("id",id).put("start",start).put("end",seconds==0?0:start+seconds*1000L).put("label",label).put("armed",false);
