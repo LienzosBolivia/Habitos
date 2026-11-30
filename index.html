@@ -4325,7 +4325,9 @@ function defaultState(){
         if(p.freeze&&state.tracking.nativeWaiting!==nonce)return false;
         var offset=nowMs()-Date.now();nativeActivationNow=started+offset;nativeApplying=p.action;
         if(p.freeze){delete state.tracking.nativeWaiting;state.tracking.startTime=null;}
-        if(p.action.kind==='coin')useCoin();
+        var expired=p.freeze&&p.action.kind!=='session'&&p.previous.sessionEndsAt&&nativeActivationNow>=p.previous.sessionEndsAt;
+        if(expired){state.tracking=Object.assign({},p.previous,{status:'inactive',startTime:null,taskId:null,subtaskId:null,taskDs:null,targetLimit:null,sessionEndsAt:null});showToast('La sesión terminó durante la espera. No se cobró.');}
+        else if(p.action.kind==='coin')useCoin();
         else if(p.action.kind==='item')useRpgItem(p.action.item,p.action.answer);
         else if(p.action.kind==='task')playTask(p.action.ds,p.action.id,p.action.subId,p.action.target);
         else if(p.action.kind==='session'){startSessionWithTimer(p.action.hours);if(p.action.autoDay)state.tracking.lastAutoStartDs=p.action.autoDay;}
@@ -4333,7 +4335,7 @@ function defaultState(){
           var day=state.follow&&state.follow.days[p.action.ds],entry=day&&day.entries[p.action.key];if(entry)startFollowEntry(p.action.ds,entry);
         }
         state.nativeApplied[nonce]=started;
-        if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[nonce]={id:nonce,label:p.label,started:started+offset,at:ends?ends+offset:0,kind:p.action.kind};
+        if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[nonce]={id:nonce,label:(expired?'Sin sesión · ':'')+p.label,started:started+offset,at:ends?ends+offset:0,kind:p.action.kind};
         var keys=Object.keys(state.nativeApplied);if(keys.length>500)keys.slice(0,keys.length-500).forEach(function(k){delete state.nativeApplied[k];});
       }
       nativeActivationNow=null;nativeApplying=null;delete state.nativePendingNonce;
@@ -4604,6 +4606,7 @@ function defaultState(){
   function calendarDesired(){
     var result={},now=nowMs(),tr=state.tracking||{},c=state.coins||{};
     function add(key,title,at,minutes,description){
+      if(Object.values(state.nativeArmed||{}).some(function(e){return e.at>now&&Math.abs(e.at-at)<1000;}))return;
       if(!useCalendarForAlarm(key,at))return;
       result[key]={at:at,body:{id:calendarEventId(key+':'+at),status:'confirmed',summary:'Bitácora · '+title,
         description:(description||'Aviso de Bitácora. Abre la aplicación para continuar.')+'\n'+location.origin+location.pathname,
@@ -4650,7 +4653,7 @@ function defaultState(){
     if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){
       if(ds<today)return;
       Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
-        if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
+        if(!e.selected||!e.time||e.startedAt||e.autoStartedAt||!followAvailable(ds,e)||followEntryDone(ds,e))return;
         var at=calendarAt(ds,e.time),key='follow:'+ds+':'+e.key;
         add(key,e.text,at,[15,0],'Aviso previo a 15 minutos y a la hora fijada. Abre Bitácora para confirmar o cambiar tu compromiso.');
         if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);

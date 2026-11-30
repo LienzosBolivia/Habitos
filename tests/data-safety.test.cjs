@@ -1024,3 +1024,13 @@ test('automatic Google renewal respects distinct accounts and explicit disconnec
   w.localStorage.setItem('bitacora_drive_session',JSON.stringify({email:'first@example.com',tokenExpiry:0,accountVerified:true}));a.restoreAuthForTest();const session=calendarFixture(a,w);session.email='other@example.com';session.expiry=0;a.setCalendar(session);
   assert.equal(a.refreshGoogleFromGesture(),false);assert.equal(count,0);a.disconnectDrive();assert.equal(a.refreshGoogleFromGesture(),false);assert.equal(count,0);
 }));
+
+test('a session that expires during Android permissions cannot charge a late break',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.useCoin();await x.ready();x.advance(7201000);await x.ack();
+  assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.state.tracking.status,'inactive');
+}));
+
+test('an end time confirmed by Android is not scheduled a second time in Calendar',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'long',text:'Trabajo largo',date:ds}]});w.prompt=()=>'60';a.playTask(ds,'long',null);await x.ready();await x.ack();
+  assert.equal(Object.keys(a.state.nativeArmed).length,1);assert.equal(a.calendarDesired()['running-task'],undefined);assert.ok(a.calendarDesired().session);
+}));
