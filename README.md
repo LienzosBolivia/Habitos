@@ -135,3 +135,5 @@ Si Android o un navegador integrado cierra la ventana sin devolver el resultado,
 
 
 El selector de seguimiento permanece abierto al marcar y desmarcar varias casillas, conserva el foco y la posición, y actualiza únicamente la lista elegida. Las filas que ya estaban en la lista conservan sus horarios todavía en edición. Los packs de bienvenida mantienen sus importes originales aunque haya un duplicador activo; el ×2 solo afecta pagos de trabajo (tiempo, finalización de tareas/subtareas, rachas y proyectos), no regalos ni préstamos.
+
+La detección del puente usa también las pistas de plataforma y los recibos de activación del dispositivo. En navegadores que ocultan Android se puede seleccionar una sola vez **Alarmas → Usar alarmas de Android**. Una activación confirmada recuerda esa elección. Los tiempos cortos ya iniciados con la ruta antigua quedan en espera del puente al detectarse, conservan el tiempo restante y no se vuelven a cobrar. El botón del formulario de duración es **Confirmar y activar**; el listado no añade otro botón Activar para iniciar esos tiempos.

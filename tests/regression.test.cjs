@@ -616,3 +616,14 @@ test('confirming a duration after a long input still hands off from that same bu
   await page.locator('#nativeSetupModal button[type="submit"]').click();await page.waitForFunction(()=>appTest.nativeRequest?.ready&&window.activationAtLaunch===true);
   assert.equal(await page.locator('#nativeSetupModal').count(),0);assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');assert.equal(await page.evaluate(()=>appTest.nativeRequest.seconds),300);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),5);
 }));
+
+test('selecting Android alarms in desktop mode replaces the old Activate row with a frozen automatic handoff',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{const now=appTest.nowMs();window.nativeLaunches=[];appTest.setNativeLaunch(uri=>window.nativeLaunches.push({uri,active:navigator.userActivation.isActive}));await appTest.seed({coins:{balance:4,breakUntil:now+180000,cooldownUntil:now+780000},tracking:{status:'thinking',taskDs:appTest.todayStr(),startTime:null,sessionEndsAt:now+7200000}});});
+  await page.locator('.alarm-settings summary').click();await page.locator('[data-action="native-device-android"]').click();
+  await page.waitForFunction(()=>appTest.nativeRequest?.action.kind==='resume'&&window.nativeLaunches.length===1);
+  assert.equal(await page.evaluate(()=>window.nativeLaunches[0].active),true);assert.equal(await page.locator('[data-native-request]').count(),0);assert.equal(await page.locator('[data-action="native-dispatch"]').count(),0);
+  assert.match(await page.locator('#coinStatus').innerText(),/Esperando confirmación/);assert.equal(await page.locator('[data-live-break-countdown]').count(),0);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),4);
+  await page.evaluate(()=>{const p=appTest.nativeRequest,now=Date.now();location.hash=new URLSearchParams({'alarm-ack':p.nonce,started:String(now),ends:String(now+p.seconds*1000)}).toString();});
+  await page.waitForFunction(()=>!appTest.nativeRequest&&Object.values(appTest.state.nativeArmed||{}).some(e=>e.kind==='resume'));
+  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),4);assert.equal(await page.locator('[data-armed-countdown]').count(),1);assert.equal(await page.evaluate(()=>localStorage.getItem('bitacora_alarm_device')),'android');
+}));
