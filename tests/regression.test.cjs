@@ -609,3 +609,10 @@ test('an Android confirmation returned to another tab updates the waiting tab wi
   await page.waitForFunction(()=>appTest.state.coins.balance===4&&!appTest.nativeRequest&&!appTest.state.tracking.nativeWaiting);
   assert.equal(await page.evaluate(()=>appTest.state.coins.ledger.filter(x=>x.kind==='break').length),1);assert.equal(await returned.evaluate(()=>appTest.state.coins.balance),4);await returned.close();
 }));
+
+test('confirming a duration after a long input still hands off from that same button gesture',async()=>withPage(async(page)=>{
+  await page.evaluate(async()=>{const now=appTest.nowMs(),ds=appTest.todayStr();await appTest.seed({coins:{balance:5},oneoff:[{id:'timed',text:'Trabajo con tiempo',date:ds}],tracking:{status:'thinking',taskDs:ds,startTime:now,sessionEndsAt:now+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome'});appTest.setNativeLaunch(()=>{window.activationAtLaunch=navigator.userActivation.isActive;});});
+  await page.locator('[data-action="play-task"][data-id="timed"]').click();await page.locator('#nativeDuration').fill('5');await page.waitForTimeout(5500);
+  await page.locator('#nativeSetupModal button[type="submit"]').click();await page.waitForFunction(()=>appTest.nativeRequest?.ready&&window.activationAtLaunch===true);
+  assert.equal(await page.locator('#nativeSetupModal').count(),0);assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');assert.equal(await page.evaluate(()=>appTest.nativeRequest.seconds),300);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),5);
+}));

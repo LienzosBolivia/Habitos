@@ -940,6 +940,8 @@ test('short reminders and planned finishes also work across midnight',()=>fixtur
 }));
 
 
+function submitNativeForm(w,duration,label){const form=w.document.querySelector('#nativeSetupModal form');assert.ok(form);if(duration!==null)form.elements.duration.value=duration;if(label)form.elements.label.value=label;form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}
+
 async function androidFixture(a,w,patch={}){
   let device=Date.now();w.Date.now=()=>device;a.setNow(()=>device);
   await a.seed(Object.assign({coins:{balance:5},tracking:{status:'thinking',taskDs:a.todayStr(),startTime:device,sessionEndsAt:device+7200000}},patch));
@@ -964,13 +966,13 @@ test('declining or cancelling activation cannot spend a coin or leave the old cl
 
 test('a task prompt and tracking start occur once, with no work attributed to Android permission time',()=>fixture(async({a,w})=>{
   const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'work',text:'Trabajo',date:ds}]});let prompts=0;w.prompt=()=>{prompts++;return '5';};
-  a.playTask(ds,'work',null);await x.ready();assert.equal(a.state.tracking.status,'thinking');assert.equal((a.state.timeLog[ds]?.autoStarts||{}).work,undefined);
-  x.advance(45000);await x.ack();assert.equal(prompts,1);assert.equal(a.state.tracking.status,'task');assert.equal(a.state.tracking.startTime,x.now);assert.equal(a.getTaskLiveSeconds(ds,'work'),0);
+  a.playTask(ds,'work',null);submitNativeForm(w,'5');await x.ready();assert.equal(a.state.tracking.status,'thinking');assert.equal((a.state.timeLog[ds]?.autoStarts||{}).work,undefined);
+  x.advance(45000);await x.ack();assert.equal(prompts,0);assert.equal(a.state.tracking.status,'task');assert.equal(a.state.tracking.startTime,x.now);assert.equal(a.getTaskLiveSeconds(ds,'work'),0);
   x.advance(60000);assert.equal(a.getTaskLiveSeconds(ds,'work'),60);
 }));
 
 test('an inventory pass is consumed after confirmation and never during handoff',()=>fixture(async({a,w})=>{
-  const x=await androidFixture(a,w);a.rpgState().inv.scroll=1;w.prompt=()=>'Lectura';a.useRpgItem('scroll');await x.ready();assert.equal(a.rpgState().inv.scroll,1);
+  const x=await androidFixture(a,w);a.rpgState().inv.scroll=1;w.prompt=()=>'Lectura';a.useRpgItem('scroll');submitNativeForm(w,null,'Lectura');await x.ready();assert.equal(a.rpgState().inv.scroll,1);
   x.advance(5000);await x.ack();assert.equal(a.rpgState().inv.scroll,0);assert.equal(a.state.coins.breakUntil,x.now+600000);assert.equal(a.state.coins.balance,5);
 }));
 
@@ -1031,6 +1033,6 @@ test('a session that expires during Android permissions cannot charge a late bre
 }));
 
 test('an end time confirmed by Android is not scheduled a second time in Calendar',()=>fixture(async({a,w})=>{
-  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'long',text:'Trabajo largo',date:ds}]});w.prompt=()=>'60';a.playTask(ds,'long',null);await x.ready();await x.ack();
+  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'long',text:'Trabajo largo',date:ds}]});w.prompt=()=>'60';a.playTask(ds,'long',null);submitNativeForm(w,'60');await x.ready();await x.ack();
   assert.equal(Object.keys(a.state.nativeArmed).length,1);assert.equal(a.calendarDesired()['running-task'],undefined);assert.ok(a.calendarDesired().session);
 }));

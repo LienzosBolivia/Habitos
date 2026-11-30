@@ -3230,6 +3230,7 @@ function defaultState(){
     if(["scroll","game","social"].indexOf(kind)<0||r.inv[kind]<=0)return false;
     if(!state.tracking||state.tracking.status==="inactive"){showToast("El sistema ya está apagado. Tu pase permanece en el inventario.");return false;}
     if(breakActive()){showToast("Ya tienes tiempo libre activo. No se gastó otro pase.");return false;}
+    if(isNativeAndroid()&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},600,SHOP_ITEMS[kind].name);});return false;}
     var questions={scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
     var answer=nativeApplying?confirmedAnswer:prompt(questions[kind]);if(answer===null)return false;
     answer=String(answer).trim().slice(0,80);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
@@ -3519,6 +3520,7 @@ function defaultState(){
   function startSessionWithTimer(confirmedHours){
     if(nativeBlocked())return;
     if (breakActive()){showToast("El sistema está apagado durante tu tiempo libre.");return;}
+    if(isNativeAndroid()&&!nativeApplying){nativeInputForm('Sesión de enfoque','session',function(hours){beginNativeRequest({kind:'session',hours:hours},Math.max(1,Math.round(hours*3600)),'Sesión de enfoque');});return;}
     var raw = nativeApplying?String(confirmedHours):prompt("⏳ ¿Cuántas horas durará esta sesión? (máximo 24)\n\nCuando se acabe el tiempo el sistema se apagará solo. No se puede apagar antes.");
     if (raw === null) return;
     var hours = parseFloat(String(raw).replace(",", "."));
@@ -3602,6 +3604,7 @@ function defaultState(){
         /* Modo ruleta: tiempo base fijo, sin preguntar (se suma a lo ya trabajado) */
         targetSecs = Math.round(elapsed) + presetSecs;
       } else {
+        if(isNativeAndroid()){nativeInputForm('Tiempo de la tarea','task',function(minutes){var seconds=minutes>0?Math.max(1,Math.round(minutes*60)):0;beginNativeRequest({kind:'task',ds:ds,id:id,subId:subId||null,target:seconds?elapsed+seconds:null},seconds,'Tarea de enfoque');});return;}
         var est = prompt("⏱ ¿Cuántos minutos estimas para esta " + (subId ? "subtarea" : "tarea") + "?\n\n(Deja en blanco o pon 0 para continuar con cronómetro infinito):");
         if (est === null) return; 
         var mins = parseFloat(est.replace(",", "."));
@@ -4270,6 +4273,31 @@ function defaultState(){
   var nativeActivationNow=null,nativeApplying=null,nativeCommitBusy=false,nativeDispatching=false;
   var NATIVE_PENDING_KEY='bitacora_native_pending_v2';
   var nativeRequest=(function(){try{var p=JSON.parse(localStorage.getItem(NATIVE_PENDING_KEY)||'null');if(p&&/^[a-f0-9]{32}$/.test(p.nonce)&&Number.isInteger(p.seconds)&&p.seconds>=0&&p.seconds<=86400&&p.action&&['coin','item','task','follow','session','custom','test'].indexOf(p.action.kind)>=0)return p;}catch(e){}return null;})();
+  function nativeInputForm(title,mode,onConfirm){
+    var existing=document.getElementById('nativeSetupModal');if(existing)existing.remove();
+    var previous=document.activeElement,overlay=document.createElement('div');overlay.id='nativeSetupModal';overlay.className='modal-overlay open';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-labelledby','nativeSetupTitle');
+    var form=document.createElement('form');form.className='modal-box';var heading=document.createElement('h3');heading.id='nativeSetupTitle';heading.textContent=title;form.appendChild(heading);
+    var duration=null,name=null;
+    if(mode!=='item'){
+      var caption=document.createElement('label');caption.textContent=mode==='session'?'Horas':'Minutos';caption.htmlFor='nativeDuration';form.appendChild(caption);
+      duration=document.createElement('input');duration.id='nativeDuration';duration.name='duration';duration.type='number';duration.inputMode='decimal';duration.step='any';duration.min='0';duration.max=mode==='session'?'24':'1440';duration.required=mode!=='task';duration.placeholder=mode==='task'?'Vacío: sin límite':'';duration.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(duration);
+    }
+    if(mode==='item'||mode==='custom'){
+      var label=document.createElement('label');label.textContent=mode==='item'?'Actividad':'Nombre';label.htmlFor='nativeLabel';form.appendChild(label);
+      name=document.createElement('input');name.id='nativeLabel';name.name='label';name.type='text';name.maxLength=120;name.required=true;name.value=mode==='custom'?'Temporizador':'';name.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(name);
+    }
+    var submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Activar';form.appendChild(submit);
+    var cancel=document.createElement('button');cancel.type='button';cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.style.marginLeft='8px';form.appendChild(cancel);
+    function close(){overlay.remove();if(previous&&previous.isConnected)previous.focus();document.removeEventListener('keydown',keyboard,true);}
+    function keyboard(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}}
+    cancel.onclick=close;form.onsubmit=function(event){event.preventDefault();event.stopPropagation();
+      var value=duration&&duration.value!==''?Number(duration.value):0;
+      if(!Number.isFinite(value)||value<0||value>(mode==='session'?24:1440)||(mode!=='task'&&mode!=='item'&&value<=0)){duration.setCustomValidity('Introduce una duración válida.');duration.reportValidity();duration.setCustomValidity('');return;}
+      var text=name?name.value.trim():'';if(name&&!text){name.focus();return;}
+      close();onConfirm(value,text);
+    };
+    overlay.appendChild(form);document.body.appendChild(overlay);document.addEventListener('keydown',keyboard,true);(duration||name).focus();
+  }
   function isNativeAndroid(){return /Android/i.test(navigator.userAgent);}
   function nativeWaiting(){return !!(nativeRequest&&state&&state.nativePendingNonce===nativeRequest.nonce);}
   function nativeBlocked(){if(!nativeApplying&&nativeWaiting()){showToast('Esperando la activación en Android.');return true;}return false;}
@@ -4288,6 +4316,7 @@ function defaultState(){
   function beginNativeRequest(action,seconds,label){
     if(nativeApplying||!isNativeAndroid())return false;
     if(nativeBlocked())return true;
+    if(document.getElementById('nativeSetupModal'))return true;
     seconds=Math.round(seconds);if(!Number.isInteger(seconds)||seconds<0||seconds>86400){showToast('El temporizador admite hasta 24 horas.');return true;}
     if(window.isImportingBackup||!dataReady)return true;
     try{
@@ -4380,6 +4409,7 @@ function defaultState(){
     var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
   }
   function addIndependentTimer(){
+    if(isNativeAndroid()){nativeInputForm('Añadir temporizador','custom',function(minutes,label){beginNativeRequest({kind:'custom'},Math.max(1,Math.round(minutes*60)),label);});return;}
     var raw=prompt('¿Cuántos minutos?');if(raw===null)return;var minutes=Number(raw.replace(',','.'));if(!Number.isFinite(minutes)||minutes<=0||minutes>1440){showToast('Introduce de 1 segundo a 24 horas.');return;}
     var label=prompt('Nombre del temporizador','Temporizador');if(label===null)return;
     beginNativeRequest({kind:'custom'},Math.max(1,Math.round(minutes*60)),label||'Temporizador');
@@ -7638,6 +7668,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
   }
   function onAppGesture(event){
     if(!event.isTrusted||!navigator.userActivation||!navigator.userActivation.isActive)return;
+    if(event.target&&event.target.closest&&event.target.closest('#nativeSetupModal'))return;
     var el=event.target&&event.target.closest?event.target.closest('[data-action],button,a,input,textarea,select'):null,action=el&&el.getAttribute('data-action');
     if(nativeWaiting()){
       if(action==='native-cancel-request'||(el&&el.tagName==='A'))return;
