@@ -1036,3 +1036,9 @@ test('an end time confirmed by Android is not scheduled a second time in Calenda
   const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'long',text:'Trabajo largo',date:ds}]});w.prompt=()=>'60';a.playTask(ds,'long',null);submitNativeForm(w,'60');await x.ready();await x.ack();
   assert.equal(Object.keys(a.state.nativeArmed).length,1);assert.equal(a.calendarDesired()['running-task'],undefined);assert.ok(a.calendarDesired().session);
 }));
+
+test('different reminders with the same deadline are not merged or suppressed by an unrelated Android timer',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.beginNativeRequest({kind:'custom'},3600,'Recordatorio independiente');await x.ready();await x.ack();
+  a.state.tracking.sessionEndsAt=x.now+3600000;assert.ok(a.calendarDesired().session);assert.equal(Object.keys(a.state.nativeArmed).length,1);
+  a.beginNativeRequest({kind:'custom'},3600,'Otro recordatorio');await x.ready();await x.ack();assert.equal(Object.keys(a.state.nativeArmed).length,2);
+}));
