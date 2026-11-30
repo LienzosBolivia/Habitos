@@ -23,8 +23,11 @@ const instrumented = source.replace('  /* ===================== Arranque =======
     saveRecoveryPoint, showRecoveryPoints, uploadDriveBackup, autoRestoreFromDrive,
     periodSummary, openAIPlanPreview, validateAIPlan, generateAIPlan, resetAll,
     rpgState,xpForLevel,nowMs,openShopModal,welcomeAvailability,claimWelcomePack,
+      beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,handleNativeReturn,refreshGoogleFromGesture,
+      get nativeRequest(){return nativeRequest;},
+    setNativeLaunch(fn){launchNativeTimer=fn;},
     useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,useCoin,buyShopItem,updateLiveTimers,tickCoins,markDone,unmarkDone,creditCompletionCoins,
-    setNow(fn){nowMs=fn;},
+    setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
     setWelcomeDay(fn){welcomeDay=fn;},
     todayStr, addDays, render, renderEstadisticas,
     get state(){return state;}, get dirty(){return bitacora_needs_sync;},
@@ -505,12 +508,15 @@ test('Drive reconnect on mobile opens once from the button, survives popup error
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
 
-test('expired Drive access stays local and navigation or background events open no Google dialogs',async()=>withPage(async(page,context)=>{
+test('expired Google access renews once on a trusted navigation tap, never from background events',async()=>withPage(async(page,context)=>{
   await page.evaluate(async()=>{await appTest.seed({coins:{balance:73.5}});});await installBrowserGoogleMock(page,context);
   await page.evaluate(()=>{localStorage.setItem('bitacora_drive_session',JSON.stringify({email:'player@example.test',accessToken:'expired',tokenExpiry:Date.now()-1000}));appTest.restoreAuthForTest();document.dispatchEvent(new Event('visibilitychange'));appTest.silentTokenRenew();});
-  await page.locator('[data-tab="estadisticas"]').click();assert.match(await page.locator('#driveAuthLabel').innerText(),/caducado/);assert.equal(await page.evaluate(()=>window.googleRequests.length),0);
-  await page.locator('[data-tab="hoy"]').click();await page.locator('[data-tab="estadisticas"]').click();assert.equal(await page.evaluate(()=>window.googleRequests.length),0);
-  await page.locator('#btnDriveAuth').click();assert.equal(await page.evaluate(()=>window.googleRequests.length),1);assert.notEqual(await page.evaluate(()=>window.googleRequests[0].options.prompt),'consent');
+  assert.equal(await page.evaluate(()=>window.googleRequests.length),0);
+  await page.locator('[data-tab="estadisticas"]').click();assert.equal(await page.evaluate(()=>window.googleRequests.length),1);
+  await page.locator('[data-tab="hoy"]').click();await page.locator('[data-tab="estadisticas"]').click();assert.equal(await page.evaluate(()=>window.googleRequests.length),1);
+  assert.notEqual(await page.evaluate(()=>window.googleRequests[0].options.prompt),'consent');
+  await page.evaluate(()=>window.googleConfigs[0].callback({access_token:'both-token',expires_in:3600}));await page.waitForFunction(()=>!appTest.identityPending);
+  assert.equal(await page.evaluate(()=>appTest.authToken),'both-token');assert.equal(await page.evaluate(()=>appTest.state.coins.balance),73.5);
 }));
 
 test('Drive upload waits for one successful authorization and resumes the pending operation once',async()=>withPage(async(page,context)=>{
@@ -571,10 +577,42 @@ test('Calendar keeps distant sessions while short breaks offer a real Clock hand
   await page.locator('#coinBtn').click();
   await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
   const free=events.find(e=>e.body?.summary?.includes('Terminó tu tiempo libre'));assert.equal(free,undefined);
-  await page.locator('#nativeTimerPanel').waitFor();const handoff=await page.locator('[data-native-request]').getAttribute('href');assert.match(handoff,/^intent:\/\/timer\?at=/);assert.match(handoff,/package=com.lienzosbolivia.bitacoratimer/);assert.equal(await page.locator('a[href*="bitacora-temporizador"]').count(),1);
-  assert.equal(await page.locator('.alarm-settings').evaluate(el=>el.open),false);assert.match(await page.locator('#nativeTimerPanel').innerText(),/Comprueba que esté contando/);
+  await page.locator('#nativeTimerPanel').waitFor();const handoff=await page.locator('[data-native-request]').getAttribute('href');assert.match(handoff,/^intent:\/\/timer\?id=/);assert.match(handoff,/package=com.lienzosbolivia.bitacoraalarms/);assert.equal(await page.locator('a[href*="bitacora-alarmas"]').count(),1);
+  assert.equal(await page.locator('.alarm-settings').evaluate(el=>el.open),false);assert.match(await page.locator('#nativeTimerPanel').innerText(),/Pendientes de activar/);
   assert.equal(await page.evaluate(()=>window.openedCalendarEditors),0);
   const n=events.length;await page.locator('#calendarAlarmConnect').click();await page.waitForTimeout(300);assert.equal(events.length,n);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);await page.waitForFunction(()=>document.querySelector('#calendarAlarmStatus').textContent.startsWith('✓'));
   assert.equal(events.length,n);await page.waitForFunction(()=>document.querySelector('#coinCount').textContent==='4');
+}));
+
+test('Android handshake survives reload without charging early and keeps several active timers',async()=>withPage(async(page)=>{
+  await page.evaluate(async()=>{const now=appTest.nowMs();await appTest.seed({coins:{balance:5},tracking:{status:'thinking',taskDs:appTest.todayStr(),startTime:now,sessionEndsAt:now+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome',configurable:true});appTest.setNativeLaunch(uri=>{window.lastNativeUri=uri;});});
+  await page.locator('#coinBtn').click();await page.waitForFunction(()=>appTest.nativeRequest?.ready);
+  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),5);assert.match(await page.locator('#nativeTimerPanel').innerText(),/sin iniciar/);
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),5);assert.equal(await page.evaluate(()=>!!appTest.state.coins.breakUntil),false);
+  await page.evaluate(()=>{const p=appTest.nativeRequest,now=Date.now();location.hash=new URLSearchParams({'alarm-ack':p.nonce,started:String(now),ends:String(now+p.seconds*1000)}).toString();});
+  await page.waitForFunction(()=>appTest.state.coins.balance===4&&!appTest.nativeRequest);
+  const first=await page.evaluate(()=>Object.keys(appTest.state.nativeArmed)[0]);
+  await page.evaluate(()=>{Object.defineProperty(navigator,'userAgent',{value:'Android Chrome',configurable:true});appTest.setNativeLaunch(()=>{});appTest.beginNativeRequest({kind:'custom'},600,'Segundo temporizador');});
+  await page.waitForFunction(()=>appTest.nativeRequest?.ready);
+  await page.evaluate(()=>{const p=appTest.nativeRequest,now=Date.now();location.hash=new URLSearchParams({'alarm-ack':p.nonce,started:String(now),ends:String(now+p.seconds*1000)}).toString();});
+  await page.waitForFunction(()=>!appTest.nativeRequest&&Object.keys(appTest.state.nativeArmed).length===2);
+  assert.ok(await page.evaluate(id=>!!appTest.state.nativeArmed[id],first));assert.equal(await page.locator('[data-armed-countdown]').count(),2);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),4);
+}));
+
+test('an Android confirmation returned to another tab updates the waiting tab without a second debit',async()=>withPage(async(page,context)=>{
+  await page.evaluate(async()=>{const now=appTest.nowMs();await appTest.seed({coins:{balance:5},tracking:{status:'thinking',taskDs:appTest.todayStr(),startTime:now,sessionEndsAt:now+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome'});appTest.setNativeLaunch(()=>{});});
+  await page.locator('#coinBtn').click();await page.waitForFunction(()=>appTest.nativeRequest?.ready);const nonce=await page.evaluate(()=>appTest.nativeRequest.nonce);
+  const now=Date.now(),hash=new URLSearchParams({'alarm-ack':nonce,started:String(now),ends:String(now+180000)}).toString(),returned=await context.newPage();
+  await returned.goto(origin+'/test.html#'+hash);await returned.evaluate(()=>appTest.init());await returned.waitForFunction(()=>appTest.ready&&appTest.state.coins.balance===4&&!appTest.nativeRequest);
+  await page.waitForFunction(()=>appTest.state.coins.balance===4&&!appTest.nativeRequest&&!appTest.state.tracking.nativeWaiting);
+  assert.equal(await page.evaluate(()=>appTest.state.coins.ledger.filter(x=>x.kind==='break').length),1);assert.equal(await returned.evaluate(()=>appTest.state.coins.balance),4);await returned.close();
+}));
+
+test('confirming a duration after a long input still hands off from that same button gesture',async()=>withPage(async(page)=>{
+  await page.evaluate(async()=>{const now=appTest.nowMs(),ds=appTest.todayStr();await appTest.seed({coins:{balance:5},oneoff:[{id:'timed',text:'Trabajo con tiempo',date:ds}],tracking:{status:'thinking',taskDs:ds,startTime:now,sessionEndsAt:now+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome'});appTest.setNativeLaunch(()=>{window.activationAtLaunch=navigator.userActivation.isActive;});});
+  await page.locator('[data-action="play-task"][data-id="timed"]').click();await page.locator('#nativeDuration').fill('5');await page.waitForTimeout(5500);
+  await page.locator('#nativeSetupModal button[type="submit"]').click();await page.waitForFunction(()=>appTest.nativeRequest?.ready&&window.activationAtLaunch===true);
+  assert.equal(await page.locator('#nativeSetupModal').count(),0);assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');assert.equal(await page.evaluate(()=>appTest.nativeRequest.seconds),300);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),5);
 }));
