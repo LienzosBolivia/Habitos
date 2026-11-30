@@ -15,7 +15,7 @@ function openApp(){
   const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
-      cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,recoverNativeRequest,handleNativeReturn,refreshGoogleFromGesture,
+      isNativeAndroid,useAndroidAlarms,cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,recoverNativeRequest,handleNativeReturn,refreshGoogleFromGesture,
       get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
       setNativeLaunch(fn){launchNativeTimer=fn;},
@@ -945,7 +945,7 @@ function submitNativeForm(w,duration,label){const form=w.document.querySelector(
 async function androidFixture(a,w,patch={}){
   let device=Date.now();w.Date.now=()=>device;a.setNow(()=>device);
   await a.seed(Object.assign({coins:{balance:5},tracking:{status:'thinking',taskDs:a.todayStr(),startTime:device,sessionEndsAt:device+7200000}},patch));
-  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});const activation={isActive:true};Object.defineProperty(w.navigator,'userActivation',{value:activation});
+  Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome',configurable:true});const activation={isActive:true};Object.defineProperty(w.navigator,'userActivation',{value:activation});
   const launches=[];a.setNativeLaunch(uri=>launches.push(uri));
   return {launches,activation,get now(){return device;},advance(ms){device+=ms;},async ready(){for(let i=0;i<100&&a.nativeRequest&&!a.nativeRequest.ready;i++)await wait();return a.nativeRequest;},async ack(){const p=a.nativeRequest;assert.ok(p);return a.receiveNativeAck(p.nonce,device,p.seconds?device+p.seconds*1000:0);}};
 }
@@ -1058,4 +1058,36 @@ test('a durable request restores its waiting state if Android opens before Index
   await a.persist();await a.storageSet('bitacora-app-data',raw);const oldState=a.state;a.init();for(let i=0;i<100&&a.state===oldState;i++)await wait();await wait();
   assert.equal(a.state.nativePendingNonce,p.nonce);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);
   await x.ack();assert.equal(a.state.coins.balance,4);assert.ok(checkpoint);
+}));
+
+test('Android desktop user agent still requires a native receipt when client hints identify Android',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);Object.defineProperty(w.navigator,'userAgent',{value:'Mozilla/5.0 (X11; Linux x86_64) Chrome/144',configurable:true});Object.defineProperty(w.navigator,'userAgentData',{value:{platform:'Android'}});
+  a.useCoin();assert.equal(x.launches.length,1);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.nativeWaiting(),true);
+  await x.ack();assert.equal(a.state.coins.balance,4);assert.equal(w.localStorage.getItem('bitacora_alarm_device'),'android');
+}));
+
+test('a device selected for Android alarms keeps confirmation gating with an unrecognizable desktop agent',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);Object.defineProperty(w.navigator,'userAgent',{value:'Desktop Chrome',configurable:true});w.localStorage.setItem('bitacora_alarm_device','android');
+  a.useCoin();assert.equal(x.launches.length,1);assert.equal(a.state.coins.balance,5);x.advance(60000);a.updateLiveTimers();assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.state.tracking.startTime,null);
+  await x.ack();assert.equal(a.state.coins.breakUntil,x.now+180000);
+}));
+
+test('an old unconfirmed break automatically hands off and waits without a second Activate button or a second debit',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.state.coins.balance=4;a.state.coins.breakUntil=x.now+120000;a.state.coins.cooldownUntil=x.now+720000;a.state.tracking.startTime=null;
+  a.updateNativeTimers();assert.equal(x.launches.length,1);assert.equal(a.nativeRequest.action.kind,'resume');assert.equal(a.nativeRequest.seconds,120);
+  assert.equal(w.document.querySelector('[data-native-request]'),null);assert.equal(w.document.querySelector('[data-action="native-dispatch"]'),null);
+  x.advance(180000);a.updateLiveTimers();assert.equal(a.nativeWaiting(),true);assert.equal(a.state.coins.balance,4);assert.equal(a.state.tracking.startTime,null);
+  await x.ack();assert.equal(a.state.coins.balance,4);assert.equal(a.state.coins.breakUntil,x.now+120000);assert.equal(a.state.coins.cooldownUntil,x.now+720000);assert.equal(a.nativeWaiting(),false);
+}));
+
+test('an old running task freezes accumulated work until Android confirms its remaining time',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);const ds=a.todayStr();a.state.oneoff=[{id:'legacy',text:'Tarea anterior',date:ds}];a.state.tracking.status='task';a.state.tracking.taskId='legacy';a.state.tracking.taskDs=ds;a.state.tracking.startTime=x.now-60000;a.state.tracking.targetLimit=300;
+  a.updateNativeTimers();assert.equal(a.nativeRequest.action.kind,'resume');assert.equal(a.nativeRequest.seconds,240);assert.equal(a.state.timeLog[ds].tasks.legacy,60);
+  x.advance(30000);a.updateLiveTimers();assert.equal(a.state.timeLog[ds].tasks.legacy,60);await x.ack();assert.equal(a.state.tracking.startTime,x.now);assert.equal(a.getTaskLiveSeconds(ds,'legacy'),60);assert.equal(a.state.coins.balance,5);
+}));
+
+test('an earlier native receipt on this device identifies Android even after desktop mode hides the platform',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);Object.defineProperty(w.navigator,'userAgent',{value:'Desktop Chrome'});
+  const id='a'.repeat(32);a.state.nativeArmed={[id]:{id,at:x.now+3600000,sourceKey:'custom:'+id,kind:'legacy'}};a.nativeTimers.sent[id]={at:x.now+3600000,label:'Prueba anterior'};
+  assert.equal(a.isNativeAndroid(),true);a.useCoin();assert.equal(x.launches.length,1);assert.equal(a.state.coins.balance,5);await x.ack();assert.equal(a.state.coins.balance,4);
 }));
