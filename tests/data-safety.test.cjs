@@ -908,14 +908,14 @@ test('a Calendar event already saved in advance stays in Calendar when fewer tha
   await a.syncCalendarAlarms();assert.equal(calls.length,1);
 }));
 
-test('direct Clock intent encodes remaining seconds and label without requiring a companion package',()=>fixture(async({a,w})=>{
+test('Clock bridge intent carries the remaining deadline, validates expiry and preserves encoded labels',()=>fixture(async({a,w})=>{
   const now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{breakUntil:now+180000}});
   const entry=a.nativeTimerDesired().find(e=>e.key==='break');entry.label='Pase & descanso #1';const uri=a.nativeTimerIntent(entry);
-  assert.match(uri,/^intent:#Intent;action=android.intent.action.SET_TIMER;/);assert.ok(!uri.includes('package='));assert.ok(!uri.includes('bitacora-timer;'));
-  assert.match(uri,/i.android.intent.extra.alarm.LENGTH=180;/);assert.match(uri,/B.android.intent.extra.alarm.SKIP_UI=true;/);assert.ok(uri.includes(encodeURIComponent(entry.label)));
-  a.setNow(()=>now+45000);assert.match(a.nativeTimerIntent(entry),/LENGTH=135;/);
+  assert.match(uri,/^intent:\/\/timer\?at=/);assert.match(uri,/scheme=bitacora-timer/);assert.match(uri,/package=com.lienzosbolivia.bitacoratimer/);
+  let at=Number(new URL(uri.split('#')[0]).searchParams.get('at'));assert.ok(Math.abs(at-(Date.now()+180000))<1000);assert.ok(uri.includes(encodeURIComponent(entry.label)));
+  a.setNow(()=>now+45000);at=Number(new URL(a.nativeTimerIntent(entry).split('#')[0]).searchParams.get('at'));assert.ok(Math.abs(at-(Date.now()+135000))<1000);
   a.setNow(()=>entry.at);assert.equal(a.nativeTimerIntent(entry),null);a.setNow(()=>now);
-  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/no puede confirmar ni cancelar/);assert.ok(!box.textContent.includes('activado correctamente'));
+  a.updateNativeTimers();const box=w.document.querySelector('#nativeTimerPanel');assert.equal(box.hidden,false);assert.match(box.textContent,/Comprueba que esté contando/);assert.ok(!box.textContent.includes('activado correctamente'));
 }));
 
 test('native timer cancellation remains visible and acknowledging it never changes coins',()=>fixture(async({a,w})=>{
@@ -945,10 +945,10 @@ test('short reminders and planned finishes also work across midnight',()=>fixtur
   assert.equal(a.calendarDesired()['reminder:'+tomorrow+':night'],undefined);
 }));
 
-test('ten-second direct test launches from its button without opting into auto mode and ignores double taps',()=>fixture(async({a,w})=>{
+test('ten-second bridge test launches from its button without opting into auto mode and ignores double taps',()=>fixture(async({a,w})=>{
   let now=a.nowMs();a.setNow(()=>now);await a.seed({coins:{balance:9}});
   Object.defineProperty(w.navigator,'userAgent',{value:'Android Chrome'});Object.defineProperty(w.navigator,'userActivation',{value:{isActive:true}});
-  const sent=[];a.setNativeLaunch(uri=>sent.push(uri));a.testNativeTimer();assert.equal(sent.length,1);assert.match(sent[0],/LENGTH=10;/);assert.equal(a.state.coins.balance,9);
+  const sent=[];a.setNativeLaunch(uri=>sent.push(uri));a.testNativeTimer();assert.equal(sent.length,1);assert.match(sent[0],/package=com.lienzosbolivia.bitacoratimer/);assert.equal(a.state.coins.balance,9);
   const first=a.nativeTimers.testAt;a.testNativeTimer();assert.equal(sent.length,1);assert.equal(a.nativeTimers.testAt,first);
   now+=11000;a.testNativeTimer();assert.equal(sent.length,2);assert.equal(a.state.coins.balance,9);
 }));
