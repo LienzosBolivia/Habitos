@@ -1612,6 +1612,7 @@
 .calendar-alarm-bar{margin:8px auto;padding:10px 14px;max-width:760px;border:1px solid var(--ink-700);border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);background:var(--ink-850)}
 .calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
 .native-timer-panel{margin:10px auto;padding:14px;max-width:760px;border:1px solid var(--brass-600);border-radius:10px;background:var(--ink-850);font-size:12px}.native-timer-panel[hidden]{display:none}.native-timer-panel p{margin:8px 0;line-height:1.5}.native-timer-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.native-timer-row span{flex:1;min-width:160px}.native-timer-row a{font-size:12px;text-decoration:none;padding:8px}.native-timer-row button{font-size:12px}
+.alarm-settings summary,.follow-rules summary{cursor:pointer;color:var(--text-muted);font-size:12px}.alarm-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alarm-controls .btn-secondary{font-size:12px;padding:8px;text-decoration:none}.follow-rules{margin:8px 0}
 </style>
 </head>
 <body>
@@ -4284,11 +4285,8 @@ function defaultState(){
     var seconds=Math.ceil((entry.at-nowMs())/1000);
     if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
     var fallback=new URL(location.href);fallback.hash='timer-help';
-    /* Intent sin URI de datos ni paquete fijo: Android elige el Reloj compatible. */
-    return 'intent:#Intent;action=android.intent.action.SET_TIMER;category=android.intent.category.DEFAULT;'
-      +'i.android.intent.extra.alarm.LENGTH='+seconds+';'
-      +'S.android.intent.extra.alarm.MESSAGE='+encodeURIComponent('Bitácora · '+entry.label)+';'
-      +'B.android.intent.extra.alarm.SKIP_UI=true;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+    return 'intent://timer?at='+Math.round(Date.now()+entry.at-nowMs())+'&id='+entry.id+'&label='+encodeURIComponent(entry.label)
+      +'#Intent;scheme=bitacora-timer;package=com.lienzosbolivia.bitacoratimer;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
   }
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
@@ -4298,12 +4296,12 @@ function defaultState(){
     var signature=JSON.stringify([entries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),stale]);
     box.hidden=!entries.length&&!stale.length;
     if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
-      var title=document.createElement('strong');title.textContent='⏱ Tiempos cortos · Reloj del celular';box.appendChild(title);
-      var help=document.createElement('p');help.textContent=(location.hash==='#timer-help'?'El enlace directo no pudo abrir Reloj. Configura el temporizador manualmente con el tiempo restante. ':'')+'Prueba el enlace directo y verifica que el temporizador quede contando en Reloj. No requiere instalar el puente, pero Chrome o tu Reloj pueden rechazarlo. Bitácora no puede confirmar ni cancelar el temporizador por ti.';box.appendChild(help);
+      var title=document.createElement('strong');title.textContent='⏱ Temporizadores';box.appendChild(title);
+      var help=document.createElement('p');help.textContent=location.hash==='#timer-help'?'Instala el puente desde Alarmas.':'Comprueba que esté contando en Reloj.';box.appendChild(help);
       entries.forEach(function(e){
         var row=document.createElement('div');row.className='native-timer-row';
         var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
-        var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Reintentar enlace a Reloj':'Abrir Reloj directamente (Android)';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
+        var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Reintentar':'Activar';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
         link.addEventListener('click',function(event){
           var uri=nativeTimerIntent(e);
           if(!uri){event.preventDefault();showToast('Este plazo ya terminó.');return;}
@@ -4313,7 +4311,7 @@ function defaultState(){
         var copy=document.createElement('button');copy.className='btn-secondary';copy.textContent='Copiar tiempo';copy.type='button';copy.onclick=function(){copyNativeTimer(e.id);};row.appendChild(copy);box.appendChild(row);
       });
       stale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
-      var manual=document.createElement('p');manual.textContent='Si el enlace no funciona: abre Reloj → Temporizador y usa el tiempo restante que aparece aquí. No hace falta conectar Google para estos tiempos.';box.appendChild(manual);
+
     }
     entries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
   }
@@ -4325,8 +4323,8 @@ function defaultState(){
   }
   function toggleNativeAuto(){
     nativeTimerData.autoLaunch=!nativeTimerData.autoLaunch;saveNativeTimers();
-    document.querySelectorAll('[data-action="native-auto"]').forEach(function(b){b.setAttribute('aria-pressed',String(!!nativeTimerData.autoLaunch));b.textContent='Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no');});
-    showToast(nativeTimerData.autoLaunch?'Se intentará abrir Reloj directamente al activar un tiempo corto. Verifica que el temporizador quede contando; el enlace puede ser rechazado.':'Envío automático desactivado: usa Abrir Reloj directamente en la tarjeta.');
+    document.querySelectorAll('[data-action="native-auto"]').forEach(function(b){b.setAttribute('aria-pressed',String(!!nativeTimerData.autoLaunch));b.textContent='Automático: '+(nativeTimerData.autoLaunch?'sí':'no');});
+    showToast(nativeTimerData.autoLaunch?'Envío automático al puente activado.':'Envío automático desactivado.');
   }
   function launchNativeTimer(url){location.assign(url);}
   function maybeOpenNativeTimer(key){
@@ -4341,7 +4339,7 @@ function defaultState(){
     if(previous&&nativeTimerData.sent[previous.id]){showToast('La prueba ya se envió. Comprueba Reloj antes de repetirla; no se creó otro temporizador.');return;}
     if(!previous)nativeTimerData.testAt=nowMs()+10000;
     saveNativeTimers();nativeTimerRows='';updateNativeTimers();
-    showToast('Prueba de 10 segundos: comprueba que Reloj inicie la cuenta regresiva. Abrir la app no confirma que haya empezado.');
+    showToast('Prueba enviada. Comprueba Reloj.');
     if(/Android/i.test(navigator.userAgent)&&navigator.userActivation&&navigator.userActivation.isActive){
       var entry=nativeTimerDesired().find(function(e){return e.key==='native-test';});
       if(entry){nativeTimerData.sent[entry.id]={at:entry.at,label:entry.label};saveNativeTimers();launchNativeTimer(nativeTimerIntent(entry));}
@@ -4370,17 +4368,17 @@ function defaultState(){
   }
   function calendarTokenValid(){return !!calendarSession.token&&calendarSession.expiry>Date.now()+5000;}
   function calendarStatus(){
-    if(calendarAuth)return 'Completa la autorización de Google Calendar…';
+    if(calendarAuth)return 'Conectando Calendar…';
     if(calendarError)return '⚠ '+calendarError;
-    if(calendarBusy)return 'Guardando avisos en Google Calendar…';
-    if(!calendarTokenValid())return '⚠ '+(calendarSession.email?'Renueva Calendar para guardar cambios. Los avisos ya guardados permanecen.':'Calendar no conectado para horarios lejanos. Los tiempos cortos se activan en Reloj.');
-    if(calendarDirty)return 'Cambios pendientes de guardar en Calendar.';
-    return '✓ Horarios lejanos guardados en Calendar · rutinas: 30 días · '+calendarSession.email;
+    if(calendarBusy)return 'Guardando avisos…';
+    if(!calendarTokenValid())return '⚠ '+(calendarSession.email?'Renueva el acceso a Calendar.':'Calendar desconectado.');
+    if(calendarDirty)return 'Calendar: pendiente de guardar.';
+    return '✓ Calendar al día';
   }
   function updateCalendarUI(){
     var el=document.getElementById('calendarAlarmStatus'),btn=document.getElementById('calendarAlarmConnect');
     if(el)el.textContent=calendarStatus();
-    if(btn){btn.disabled=!!calendarAuth;btn.textContent=calendarTokenValid()?'Sincronizar avisos':'Conectar / renovar Calendar';}
+    if(btn){btn.disabled=!!calendarAuth;btn.textContent=calendarTokenValid()?'Sincronizar':'Conectar Calendar';}
   }
   function queueCalendarSync(){
     if(!state||!dataReady||window.isImportingBackup)return;
@@ -5873,8 +5871,8 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     var f=followState(),day=f.enabled?syncFollowDay():f.days[followToday()],entries=day?Object.values(day.entries):[];
     var selected=entries.filter(function(e){return e.selected&&followAvailable(followToday(),e);});
     return '<section class="block follow-panel"><div class="block-title">Seguimiento de hoy</div><button type="button" class="btn-secondary" role="switch" aria-checked="'+f.enabled+'" data-action="follow-toggle">'+(f.enabled?'🟢 Desactivar seguimiento':'⚪ Activar seguimiento')+'</button>'+
-      '<p class="archive-help">Tu lista de compromisos dentro de las tareas de hoy. Las tareas principales se incluyen automáticamente; las subtareas solo si las eliges. Un aviso previo de Calendar a 15 minutos y otro a la hora fijada, si se agendó con 30 minutos de margen. Los plazos cortos se activan en Reloj. Abre Bitácora desde el aviso para confirmar o cambiar el horario. La ejecución respeta los descansos y espera si ya estás trabajando en otra tarea.</p>'+
-      '<p class="archive-help">Al cerrar el día (00:00), solo los compromisos con una hora guardada y sin completar cuestan <b>5 🪙 por tarea principal</b>, una sola vez. Las tareas sin hora y las subtareas que no elegiste no se cobran. Marcar completada basta: no se exige evidencia para evitar la multa. Puedes quitar un compromiso antes de iniciarlo; desactivarlo o quitarlo después de empezar no cancela esa obligación. Si falta saldo, el resto queda pendiente.</p>'+
+      '<p class="archive-help">Programa tus compromisos. Sin completar al cierre: <b>5 🪙 por tarea principal con hora.</b></p>' +
+      '<details class="follow-rules"><summary>Reglas</summary><p class="archive-help">Las subtareas se eligen por separado. Sin hora guardada no hay multa. Marcar completada basta; no se exige evidencia. Quitar antes de iniciar cancela el compromiso; quitar después no. Si falta saldo, queda pendiente.</p></details>' +
       ((coinState().followPenaltyDue||0)>0?'<p style="color:var(--missed)">Penalizaciones pendientes: '+coinState().followPenaltyDue+' 🪙</p>':'')+
       (f.enabled?'<details class="follow-picker" '+(followPickerOpen?'open':'')+'><summary>Elegir tareas y añadir subtareas</summary>'+entries.filter(function(e){return followAvailable(followToday(),e);}).map(function(e){return '<label><input type="checkbox" data-action="follow-select" data-key="'+escapeHtml(e.key)+'" '+(e.selected?'checked':'')+' /> '+(e.subId?'↳ ':'')+escapeHtml(e.text)+(e.subId?' <small>('+escapeHtml(e.parentText)+')</small>':'')+'</label>';}).join('')+'</details><div id="followSelectedList">'+(!selected.length?'<p class="archive-help">No hay tareas en tu lista. Puedes añadir tareas de hoy y seleccionarlas aquí.</p>':'')+
       selected.map(function(e){var done=followEntryDone(followToday(),e);return '<article class="follow-entry" data-follow-key="'+escapeHtml(e.key)+'"><strong>'+(done?'✓ ':'')+escapeHtml(e.text)+'</strong>'+(e.subId?'<small>Subtarea de '+escapeHtml(e.parentText)+'</small>':'')+'<p class="archive-help">'+(done?'Cumplida':e.startedAt!==null?'Iniciada · pendiente de completar':e.time?'Programada a las '+e.time:'Falta fijar la hora')+' · '+(e.durationMin===null?'Duración sin límite':e.durationMin+' min')+'</p>'+(!done?'<form data-action="follow-save" data-key="'+escapeHtml(e.key)+'"><label>Hora<input required class="archive-search" type="time" name="time" aria-label="Hora de '+escapeHtml(e.text)+'" value="'+(e.time||'')+'" /></label><label>Duración (min)<input class="archive-search" type="number" name="duration" min="1" max="1440" step="1" placeholder="Sin límite" value="'+(e.durationMin===null?'':e.durationMin)+'" /></label><button type="submit" class="btn-secondary">Guardar horario</button><button type="button" class="btn-secondary" data-action="follow-propose" data-key="'+escapeHtml(e.key)+'">Proponer hora</button></form>':'')+'</article>';}).join('')+'</div>':'<p class="archive-help">Al activarlo podrás preparar tu lista y sus horarios. Los compromisos con hora guardada conservan su cierre del día.</p>')+'</section>';
@@ -5904,7 +5902,12 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<section class="block"><button class="btn-secondary" data-action="enable-alarm">⏱ Probar enlace directo (10 s)</button> <button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Abrir Reloj al activar tiempos: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button> <button class="btn-secondary" data-action="verify-calendar">🔎 Verificar próximo aviso</button><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p><p style="font-size:12px;color:var(--text-muted)">Tiempos cortos: enlace directo a Reloj, sin instalar nada adicional. Puede ser rechazado por Chrome o por tu Reloj: comprueba que quede contando; si no, configúralo manualmente. Horarios con al menos 30 minutos de margen: Calendar, sin garantía de entrega exacta. No hay avisos repetidos cada 10 minutos. Comprueba siempre el sonido del celular.</p></section>' +
+      '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v1.0.0/bitacora-temporizador-1.0.0.apk">Instalar puente</a>' +
+        '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
+        '<button type="button" class="btn-secondary" data-action="native-auto" aria-pressed="'+!!nativeTimerData.autoLaunch+'">Automático: '+(nativeTimerData.autoLaunch?'sí':'no')+'</button>' +
+        '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
+      '</div><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p></details>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +
