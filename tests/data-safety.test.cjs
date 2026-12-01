@@ -272,7 +272,8 @@ test('audit penalizes only confirmed pending discipline failures once',()=>fixtu
 }));
 
 test('marking a habit twice does not duplicate its daily reward',()=>fixture(async({a})=>{
-  const today=a.todayStr();await a.seed({habits:[{id:'h',text:'Hábito',createdAt:today}]});a.markDone(today,'h');a.unmarkDone(today,'h');a.markDone(today,'h');await a.persist();assert.equal(a.state.coins.balance,.5);
+  const today=a.todayStr();await a.seed({habits:[{id:'h',text:'Hábito',createdAt:today}]});a.markDone(today,'h');await wait();assert.equal(a.state.coins.balance,0);
+  await a.dbSet(today+'_h',JSON.stringify({note:'Realizado'}));a.creditTaskCoins(today,'h');await wait();await wait();a.unmarkDone(today,'h');a.markDone(today,'h');await wait();await wait();await a.persist();assert.equal(a.state.coins.balance,1.5);
   const b=await a.buildMasterBackupJSON();assert.ok(a.validateBackup(b));assert.equal(b.state.rpg.habitPaid[today+'_h'],true);
 }));
 
@@ -1090,4 +1091,18 @@ test('an earlier native receipt on this device identifies Android even after des
   const x=await androidFixture(a,w);Object.defineProperty(w.navigator,'userAgent',{value:'Desktop Chrome'});
   const id='a'.repeat(32);a.state.nativeArmed={[id]:{id,at:x.now+3600000,sourceKey:'custom:'+id,kind:'legacy'}};a.nativeTimers.sent[id]={at:x.now+3600000,label:'Prueba anterior'};
   assert.equal(a.isNativeAndroid(),true);a.useCoin();assert.equal(x.launches.length,1);assert.equal(a.state.coins.balance,5);await x.ack();assert.equal(a.state.coins.balance,4);
+}));
+
+test('saving proof leaves a task pending and unpaid until independently marked, in either order',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr();await a.seed({oneoff:[{id:'proof-first',text:'Primero evidencia',date:ds},{id:'done-first',text:'Primero completar',date:ds}],timeLog:{[ds]:{thinking:0,tasks:{'proof-first':1800,'done-first':1800}}}});
+  a.openEditEvidenceModal(ds,'proof-first');await wait();w.document.querySelector('#evidenceNote').value='Avance guardado';a.saveEvidence();await wait();await wait();
+  assert.ok(await a.dbGet(ds+'_proof-first'));assert.equal(a.state.log[ds]?.['proof-first'],undefined);assert.equal(a.state.coins.balance,0);assert.match(w.document.querySelector('#viewEvidenceContent').textContent,/Pendiente · evidencia guardada/);
+  a.markDone(ds,'proof-first');await wait();await wait();assert.equal(a.state.coins.balance,2);
+  a.markDone(ds,'done-first');await wait();assert.equal(a.state.coins.balance,2);a.openEditEvidenceModal(ds,'done-first');await wait();w.document.querySelector('#evidenceNote').value='Resultado';a.saveEvidence();await wait();await wait();assert.equal(a.state.coins.balance,4);
+  a.unmarkDone(ds,'proof-first');assert.ok(await a.dbGet(ds+'_proof-first'));a.markDone(ds,'proof-first');await wait();await wait();assert.equal(a.state.coins.balance,4);
+}));
+
+test('empty proof cannot be saved and pending proof survives backup and restore without completion',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr();await a.seed({oneoff:[{id:'pending-proof',text:'Trabajo pendiente',date:ds}]});a.openEditEvidenceModal(ds,'pending-proof');await wait();w.document.querySelector('#evidenceNote').value='   ';a.saveEvidence();await wait();assert.equal(await a.dbGet(ds+'_pending-proof'),null);assert.equal(w.document.querySelector('#evidenceSaveBtn').disabled,false);
+  w.document.querySelector('#evidenceNote').value='Trabajo en proceso';a.saveEvidence();await wait();await wait();const backup=await a.buildMasterBackupJSON();const validated=a.validateBackup(backup);assert.ok(validated);assert.equal(backup.state.log[ds]?.['pending-proof'],undefined);assert.equal(backup.state.coins.balance,0);assert.ok(backup.evidenceByYear[ds.slice(0,4)][ds+'_pending-proof']);await a.commitRestoredBackup(backup.state,validated);const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.log[ds]?.['pending-proof'],undefined);assert.ok(await a.dbGet(ds+'_pending-proof'));
 }));

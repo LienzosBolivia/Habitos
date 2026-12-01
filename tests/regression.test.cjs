@@ -627,3 +627,12 @@ test('selecting Android alarms in desktop mode replaces the old Activate row wit
   await page.waitForFunction(()=>!appTest.nativeRequest&&Object.values(appTest.state.nativeArmed||{}).some(e=>e.kind==='resume'));
   assert.equal(await page.evaluate(()=>appTest.state.coins.balance),4);assert.equal(await page.locator('[data-armed-countdown]').count(),1);assert.equal(await page.evaluate(()=>localStorage.getItem('bitacora_alarm_device')),'android');
 }));
+
+test('pending task evidence saves independently, shows pending in gallery, then rewards only after marking completion',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{const ds=appTest.todayStr();await appTest.seed({oneoff:[{id:'pending-evidence',text:'Tarea en progreso',date:ds}],timeLog:{[ds]:{thinking:0,tasks:{'pending-evidence':1800}}}});});
+  await page.locator('[data-action="edit-evidence"][data-id="pending-evidence"]').click();await page.waitForFunction(()=>!document.querySelector('#evidenceSaveBtn').disabled);await page.locator('#evidenceNote').fill('Primera parte realizada');await page.locator('#evidenceSaveBtn').click();
+  await page.waitForFunction(()=>document.querySelector('#viewEvidenceContent').textContent.includes('Pendiente · evidencia guardada'));assert.equal(await page.evaluate(()=>appTest.state.coins.balance),0);assert.equal(await page.evaluate(()=>!!appTest.state.log[appTest.todayStr()]?.['pending-evidence']),false);
+  await page.locator('#viewEvidenceCloseBtn').click();await page.locator('[data-tab="evidencias"]').click();await page.waitForFunction(()=>document.querySelector('#evGalleryContainer').textContent.includes('Pendiente · evidencia guardada'));await page.locator('[data-tab="hoy"]').click();
+  await page.locator('[data-action="toggle-task"][data-id="pending-evidence"]').click();await page.waitForFunction(()=>appTest.state.coins.balance===2);
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),2);assert.ok(await page.evaluate(()=>appTest.state.log[appTest.todayStr()]['pending-evidence']));
+}));
