@@ -65,4 +65,10 @@ public class NativeAlarmsTest {
         new AlarmReceiver().onReceive(context,NativeAlarms.cleanupIntent(context));assertEquals(2,Shadows.shadowOf(manager).getScheduledAlarms().size());
         assertNotEquals(NativeAlarms.cleanupPending(context),NativeAlarms.pending(context,first));
     }
+
+    @Test public void studyIntentCreatesThirtyMinuteAlarmVisibleInTheNativeRegistry()throws Exception{
+        android.content.Intent request=new android.content.Intent(context,MainActivity.class).setData(android.net.Uri.parse("bitacora-alarm://timer?op=start&id="+first+"&seconds=1800&label=Estudio%20%C2%B7%2030%20min%20%C2%B7%20Quimica"));
+        org.robolectric.android.controller.ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class,request).create();
+        JSONObject record=NativeAlarms.read(context,first);assertTrue(record.optBoolean("armed"));assertEquals(1800000L,record.getLong("end")-record.getLong("start"));assertEquals("Estudio · 30 min · Quimica",record.getString("label"));assertEquals(1,NativeAlarms.all(context).size());assertEquals(2,Shadows.shadowOf(manager).getScheduledAlarms().size());activity.destroy();
+    }
 }

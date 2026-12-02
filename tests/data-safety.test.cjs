@@ -1119,7 +1119,7 @@ test('daily native history cleanup retains future alarms and payment receipts wi
 }));
 
 async function studyFixture(a,w,balance=10){
-  let now=Date.now();a.setNow(()=>now);await a.seed({coins:{balance},tracking:{status:'thinking',startTime:now,sessionEndsAt:now+3*3600000}});w.prompt=()=>'Integrales por partes';assert.equal(a.buyRpgItem('study'),true);assert.equal(a.useRpgItem('study'),true);await a.persist();
+  let now=Date.now();a.setNow(()=>now);await a.seed({coins:{balance},tracking:{status:'thinking',startTime:now,sessionEndsAt:now+3*3600000}});w.prompt=()=>{throw new Error('Study cannot use a browser-only prompt');};a.setNativeLaunch(()=>{});assert.equal(a.buyRpgItem('study'),true);assert.equal(a.useRpgItem('study'),false);submitNativeForm(w,null,'Integrales por partes');const request=a.nativeRequest;assert.ok(request);await a.receiveNativeAck(request.nonce,now,now+1800000);await a.persist();
   return {get now(){return now;},advance(ms){now+=ms;},async finish(){now+=1800000;a.tickCoins();a.settleStudies();await a.persist();return a.studyList()[0];}};
 }
 const studyCapture='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0x8AAAAASUVORK5CYII=';
@@ -1169,4 +1169,16 @@ test('an IndexedDB image failure rolls back the study task and pending delivery 
   IDBObjectStore.prototype.put=function(value,key){if(this.name==='evidence')throw new Error('No image space');return put.call(this,value,key);};
   try{assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);}finally{IDBObjectStore.prototype.put=put;}
   const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.oneoff.length,0);assert.equal(saved.studySessions[0].status,'pending');assert.equal(a.state.oneoff.length,0);assert.equal(Object.keys(await a.dbReadAllWithCursor()).length,0);assert.equal(a.state.coins.balance,10);
+}));
+
+test('study stone always requests a real 1800-second bridge alarm even when Android is hidden by desktop mode',()=>fixture(async({a,w})=>{
+  const now=Date.now(),launches=[];a.setNow(()=>now);Object.defineProperty(w.navigator,'userAgent',{value:'X11 Linux x86_64 Chrome',configurable:true});Object.defineProperty(w.navigator,'userActivation',{value:{isActive:true}});a.setNativeLaunch(uri=>launches.push(uri));await a.seed({coins:{balance:4},tracking:{status:'thinking',startTime:now,sessionEndsAt:now+7200000}});a.rpgState().inv.study=1;
+  a.useRpgItem('study');assert.ok(w.document.querySelector('#nativeSetupModal'));submitNativeForm(w,null,'Química');assert.equal(launches.length,1);const u=new URL(launches[0].split('#')[0]);assert.equal(u.searchParams.get('seconds'),'1800');assert.equal(u.searchParams.get('label'),'Estudio · 30 min · Química');assert.equal(a.state.coins.breakUntil||0,0);assert.equal(a.studyList().length,0);assert.equal(a.rpgState().inv.study,1);
+  await a.cancelNativeRequest(false);assert.equal(a.studyList().length,0);assert.equal(a.rpgState().inv.study,1);
+}));
+
+test('an already-running browser-only study links its remaining time to Android without restarting or consuming another stone',()=>fixture(async({a,w})=>{
+  let now=Date.now();a.setNow(()=>now);w.Date.now=()=>now;Object.defineProperty(w.navigator,'userActivation',{value:{isActive:true}});const launches=[];a.setNativeLaunch(uri=>launches.push(uri));const initial=now;
+  await a.seed({coins:{balance:9,breakUntil:now+1500000},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+7200000},studySessions:[{id:'oldstudy',topic:'Lectura',startedAt:now-300000,endsAt:now+1500000,status:'active',penalty:5}]});a.updateNativeTimers();const p=a.nativeRequest;assert.ok(p);assert.equal(p.action.studyId,'oldstudy');assert.equal(p.seconds,1500);assert.equal(launches.length,1);assert.equal(a.rpgState().inv.study,0);
+  now+=180000;await a.receiveNativeAck(p.nonce,now,now+1500000);const s=a.studyList()[0];assert.equal(s.endsAt,now+1500000);assert.equal(s.endsAt-s.startedAt,1800000);assert.equal(s.status,'active');assert.equal(a.state.tracking.sessionEndsAt,initial+7200000);assert.equal(a.state.coins.balance,9);assert.equal(a.rpgState().inv.study,0);assert.equal(a.studyList().length,1);assert.ok(a.validateBackup(await a.buildMasterBackupJSON()));
 }));

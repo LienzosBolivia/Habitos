@@ -3236,11 +3236,11 @@ function defaultState(){
     if(kind==='study'&&pendingStudy()){showToast('Entrega o resuelve la captura pendiente antes de usar otra Piedra del Estudio.');return false;}
     if(kind==='study'&&(!state.tracking.sessionEndsAt||state.tracking.sessionEndsAt-nowMs()<=STUDY_SECONDS*1000)){showToast('Necesitas más de 30 minutos restantes en tu sesión para estudiar y volver al sistema. No se gastó la piedra.');return false;}
     var duration=kind==='study'?STUDY_SECONDS:600;
-    if(isNativeAndroid()&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,kind==='study'?'study':'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},duration,SHOP_ITEMS[kind].name);});return false;}
+    if((isNativeAndroid()||kind==='study')&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,kind==='study'?'study':'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},duration,kind==='study'?'Estudio · 30 min · '+answer:SHOP_ITEMS[kind].name);});return false;}
     var questions={study:"¿Qué tema específico vas a estudiar durante 30 minutos?",scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
     var answer=nativeApplying?confirmedAnswer:prompt(questions[kind]);if(answer===null)return false;
     answer=String(answer).trim().slice(0,120);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
-    if(beginNativeRequest({kind:"item",item:kind,answer:answer},duration,SHOP_ITEMS[kind].name))return false;
+    if(beginNativeRequest({kind:"item",item:kind,answer:answer},duration,kind==='study'?'Estudio · 30 min · '+answer:SHOP_ITEMS[kind].name))return false;
     flushTime();
     var tr=state.tracking,c=coinState(),at=nowMs();
     tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=null;
@@ -4425,19 +4425,24 @@ function defaultState(){
   }
   function rememberNativeAndroid(){try{localStorage.setItem('bitacora_alarm_device','android');}catch(e){}}
   function useAndroidAlarms(){rememberNativeAndroid();nativeTimerRows='';updateNativeTimers();renderActiveTab();showToast('Alarmas de Android seleccionadas para este dispositivo.');}
+  function isStudyNativeAction(action){return !!(action&&((action.kind==='item'&&action.item==='study')||(action.kind==='resume'&&action.studyId)));}
   function resumeUnconfirmedNativeTimer(entries){
-    if(!isNativeAndroid()||nativeApplying||nativeCommitBusy||nativeRequest||!state.tracking||!dataReady)return false;
-    var entry=entries.find(function(e){return e.key==='break'||e.key==='running-task'||e.key==='session';});
+    var study=state&&state.studySessions&&state.studySessions.find(function(s){return s.status==='active'&&s.endsAt>nowMs();});
+    if((!isNativeAndroid()&&!study)||nativeApplying||nativeCommitBusy||nativeRequest||!state.tracking||!dataReady)return false;
+    var entry=entries.find(function(e){return (isNativeAndroid()&&(e.key==='running-task'||e.key==='session'))||e.key==='break';});
     if(!entry)return false;
     var seconds=Math.ceil((entry.at-nowMs())/1000);if(seconds<1||seconds>86400)return false;
     var tr=state.tracking,source=entry.key==='running-task'?nativeTaskSource(tr):entry.key;
-    return beginNativeRequest({kind:'resume',key:entry.key,sourceKey:source,cooldownAfter:Math.max(0,(coinState().cooldownUntil||entry.at)-entry.at)},seconds,entry.label);
+    var action={kind:'resume',key:entry.key,sourceKey:source,cooldownAfter:Math.max(0,(coinState().cooldownUntil||entry.at)-entry.at)};
+    if(study&&entry.key==='break')action.studyId=study.id;
+    return beginNativeRequest(action,seconds,action.studyId?'Estudio · 30 min · '+study.topic:entry.label);
   }
   function applyResumedNativeTimer(p,started,ends){
     var tr=state.tracking,c=coinState(),action=p.action;
     if(action.key==='break'){c.breakUntil=ends;c.cooldownUntil=ends+action.cooldownAfter;tr.startTime=null;}
     else if(tr.status!=='inactive')tr.startTime=breakActive()?null:started;
     if(action.key==='session')tr.sessionEndsAt=ends;
+    if(action.studyId){var study=studyList().find(function(s){return s.id===action.studyId;});if(study&&(study.status==='active'||study.status==='pending')){study.startedAt+=ends-study.endsAt;study.endsAt=ends;study.status='active';}}
   }
   function nativeWaiting(){return !!(nativeRequest&&state&&state.nativePendingNonce===nativeRequest.nonce);}
   function nativeBlocked(){if(!nativeApplying&&nativeWaiting()){showToast('Esperando la activación en Android.');return true;}return false;}
@@ -4446,7 +4451,7 @@ function defaultState(){
     var fallback=new URL(location.href);fallback.hash='timer-help';
     return 'intent://timer?id='+p.nonce+'&seconds='+p.seconds+'&label='+encodeURIComponent(p.label)+'&op='+(op||'start')+'#Intent;scheme=bitacora-alarm;package=com.lienzosbolivia.bitacoraalarms;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
   }
-  function nativeCanNavigate(){return isNativeAndroid()&&navigator.userActivation&&navigator.userActivation.isActive&&!document.hidden;}
+  function nativeCanNavigate(action){return (isNativeAndroid()||isStudyNativeAction(action||(nativeRequest&&nativeRequest.action)))&&navigator.userActivation&&navigator.userActivation.isActive&&!document.hidden;}
   function dispatchNativeRequest(){
     if(nativeWaiting()&&nativeRequest.ack){handleNativeReturn();return false;}
     if(!nativeWaiting()||!nativeRequest.ready||nativeDispatching||!nativeCanNavigate())return false;
@@ -4454,7 +4459,7 @@ function defaultState(){
     launchNativeTimer(activationUri(p));setTimeout(function(){nativeDispatching=false;},2000);return true;
   }
   function beginNativeRequest(action,seconds,label){
-    if(nativeApplying||!isNativeAndroid())return false;
+    if(nativeApplying||(!isNativeAndroid()&&!isStudyNativeAction(action)))return false;
     if(nativeBlocked())return true;
     if(document.getElementById('nativeSetupModal'))return true;
     seconds=Math.round(seconds);if(!Number.isInteger(seconds)||seconds<0||seconds>86400){showToast('El temporizador admite hasta 24 horas.');return true;}
@@ -4495,8 +4500,9 @@ function defaultState(){
       else if(p.action.key==='session'){state.tracking.status='inactive';state.tracking.sessionEndsAt=null;state.tracking.startTime=null;}
       else {state.tracking.status='thinking';state.tracking.taskId=null;state.tracking.subtaskId=null;state.tracking.targetLimit=null;}
     }
+    if(p.action.studyId){state.studySessions=studyList().filter(function(s){return s.id!==p.action.studyId;});rpgState().inv.study++;}
     nativeRequest=null;saveNativeRequest();nativeDispatching=false;await persist();renderActiveTab();updateCoinBar();updateNativeTimers();
-    if(openAndroid&&nativeCanNavigate())launchNativeTimer(activationUri(p,'cancel'));
+    if(openAndroid&&nativeCanNavigate(p.action))launchNativeTimer(activationUri(p,'cancel'));
   }
   async function receiveNativeAck(nonce,started,ends){
     if(nativeCommitBusy||!dataReady||!nativeWaiting()||nonce!==nativeRequest.nonce)return false;
