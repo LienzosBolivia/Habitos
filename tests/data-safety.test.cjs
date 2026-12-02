@@ -16,6 +16,8 @@ function openApp(){
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
       isNativeAndroid,useAndroidAlarms,cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,recoverNativeRequest,handleNativeReturn,refreshGoogleFromGesture,
+      studyList,pendingStudy,settleStudies,resolveStudy,openStudyProof,closeStudyProof,validateStudySessions,collectStudyPenalty,
+      setStudyCommit(fn){commitStudyOutcome=fn;},commitStudyOutcome,
       get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
       setNativeLaunch(fn){launchNativeTimer=fn;},
@@ -241,11 +243,11 @@ test('fractional balances cannot buy a one-coin break; level 10 shortens cooldow
   a.useCoin();assert.equal(a.state.coins.balance,0);assert.equal(a.state.coins.cooldownUntil-a.state.coins.breakUntil,480000);
 }));
 
-test('unified shop respects unlock levels, costs and all six items',()=>fixture(async({w,a})=>{
+test('unified shop respects unlock levels, costs and all seven items',()=>fixture(async({w,a})=>{
   await a.seed({coins:{balance:50}});assert.equal(a.buyRpgItem('shield'),false);assert.equal(a.state.coins.balance,50);
   a.rpgState().xp=a.xpForLevel(5);assert.equal(a.buyRpgItem('shield'),true);assert.equal(a.state.coins.balance,45);assert.equal(a.rpgState().inv.shield,1);
   assert.equal(a.buyRpgItem('reroll'),true);assert.equal(a.consumeReroll(),true);assert.equal(a.consumeReroll(),false);
-  a.openShopModal();assert.ok(w.document.querySelector('[data-commerce-view="shop"]'));assert.equal(w.document.querySelectorAll('[data-rpg-buy]').length,6);
+  a.openShopModal();assert.ok(w.document.querySelector('[data-commerce-view="shop"]'));assert.equal(w.document.querySelectorAll('[data-rpg-buy]').length,7);
 }));
 
 test('shields preserve yesterday streak without completion, payout or repeated consumption',()=>fixture(async({a})=>{
@@ -286,7 +288,7 @@ test('welcome week grants exactly 45 coins and distributed items over seven days
     if(n<7)assert.equal(await a.claimWelcomePack(n+1),false);
     assert.equal(a.rpgState().inv.booster,1,"Duplicador desde el día 1, sin repetirse el día 4");
   }
-  assert.equal(a.state.coins.balance,45);assert.deepEqual(plain(a.rpgState().inv),{reroll:2,booster:1,shield:1,scroll:0,game:0,social:0});
+  assert.equal(a.state.coins.balance,45);assert.deepEqual(plain(a.rpgState().inv),{study:0,reroll:2,booster:1,shield:1,scroll:0,game:0,social:0});
   assert.equal(a.welcomeAvailability().complete,true);assert.equal(await a.claimWelcomePack(8),false);
   const backup=await a.buildMasterBackupJSON();assert.ok(a.validateBackup(backup));assert.equal(backup.state.rpg.starter.claims.length,7);
 }));
@@ -1114,4 +1116,57 @@ test('daily native history cleanup retains future alarms and payment receipts wi
   await a.dbSet(a.todayStr()+'_proof',JSON.stringify({note:'Evidencia conservada'}));a.pruneNativeHistory();
   assert.equal(a.state.nativeArmed.old,undefined);assert.equal(a.state.nativeArmed.zero,undefined);assert.ok(a.state.nativeArmed.future);assert.equal(a.nativeTimers.sent.old,undefined);assert.ok(a.nativeTimers.sent.future);assert.equal(a.state.nativeApplied.old,today-180000);assert.equal(a.state.coins.balance,12);assert.ok(await a.dbGet(a.todayStr()+'_proof'));
   a.pruneNativeHistory();assert.ok(a.state.nativeArmed.future);
+}));
+
+async function studyFixture(a,w,balance=10){
+  let now=Date.now();a.setNow(()=>now);await a.seed({coins:{balance},tracking:{status:'thinking',startTime:now,sessionEndsAt:now+3*3600000}});w.prompt=()=>'Integrales por partes';assert.equal(a.buyRpgItem('study'),true);assert.equal(a.useRpgItem('study'),true);await a.persist();
+  return {get now(){return now;},advance(ms){now+=ms;},async finish(){now+=1800000;a.tickCoins();a.settleStudies();await a.persist();return a.studyList()[0];}};
+}
+const studyCapture='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0x8AAAAASUVORK5CYII=';
+
+test('free study stone pauses for thirty minutes without an early task and resumes before asking for proof',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=a.studyList()[0];assert.equal(a.state.coins.balance,10);assert.equal(a.rpgState().inv.study,0);assert.equal(s.endsAt-s.startedAt,1800000);assert.equal(a.state.tracking.startTime,null);assert.equal(a.state.oneoff.length,0);
+  x.advance(900000);a.tickCoins();a.settleStudies();assert.equal(s.status,'active');assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);
+  x.advance(900000);a.tickCoins();a.settleStudies();await a.persist();assert.equal(s.status,'pending');assert.equal(a.state.tracking.startTime,s.endsAt);assert.equal(a.state.oneoff.length,0);assert.ok(w.document.querySelector('#studyScreenshot'));assert.equal(w.document.querySelector('#studyScreenshot').hasAttribute('capture'),false);
+  a.closeStudyProof();a.settleStudies();assert.equal(a.state.coins.balance,10);a.rpgState().inv.study=1;assert.equal(a.useRpgItem('study'),false);assert.equal(a.rpgState().inv.study,1);
+}));
+
+test('only a screenshot submission creates the study task and evidence together and pays normal rewards once',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=await x.finish();assert.equal(await a.resolveStudy(s.id,'solo una nota',false),false);assert.equal(a.state.oneoff.length,0);
+  assert.equal(await a.resolveStudy(s.id,studyCapture,false),true);await wait();await wait();const result=a.studyList()[0],task=a.state.oneoff[0];assert.equal(result.status,'submitted');assert.equal(task.id,result.taskId);assert.equal(a.state.log[result.taskDay][task.id],true);assert.equal(a.state.timeLog[result.taskDay].tasks[task.id],1800);
+  assert.equal(JSON.parse(await a.dbGet(result.taskDay+'_'+task.id)).image,studyCapture);assert.equal(a.state.coins.balance,12);assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);a.settleStudies();await wait();assert.equal(a.state.coins.balance,12);assert.equal(a.state.oneoff.length,1);
+  assert.ok(a.validateBackup(await a.buildMasterBackupJSON()));
+}));
+
+test('declining study proof charges five once, carries only the shortfall, and creates no task or evidence',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w,3),s=await x.finish();assert.equal(await a.resolveStudy(s.id,null,true),true);assert.equal(a.state.coins.balance,0);assert.equal(a.studyList()[0].penaltyRemaining,2);assert.equal(a.state.oneoff.length,0);assert.equal(Object.keys(await a.dbReadAllWithCursor()).length,0);
+  assert.equal(await a.resolveStudy(s.id,null,true),false);a.addCoins(4,'Regalo',true,{kind:'welcome'});a.settleStudies();await a.persist();assert.equal(a.state.coins.balance,2);assert.equal(a.studyList()[0].penaltyRemaining,0);assert.equal(a.state.coins.ledger.filter(t=>t.kind==='study-penalty').reduce((n,t)=>n-t.amount,0),5);
+  a.settleStudies();assert.equal(a.state.coins.balance,2);assert.ok(a.validateBackup(await a.buildMasterBackupJSON()));
+}));
+
+test('failed atomic study save leaves the claim pending with no orphan task, image, debit or reward',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=await x.finish(),commit=a.commitStudyOutcome;a.setStudyCommit(async()=>{throw new Error('No storage');});assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);assert.equal(a.studyList()[0].status,'pending');assert.equal(a.state.oneoff.length,0);assert.equal(Object.keys(await a.dbReadAllWithCursor()).length,0);assert.equal(a.state.coins.balance,10);
+  a.setStudyCommit(commit);assert.equal(await a.resolveStudy(s.id,studyCapture,false),true);await wait();await wait();assert.equal(a.state.oneoff.length,1);assert.equal(a.state.coins.balance,12);
+}));
+
+test('Android study activation waits for the real alarm receipt and leaves the session deadline unchanged',()=>fixture(async({a,w})=>{
+  const x=await androidFixture(a,w);a.rpgState().inv.study=1;const end=a.state.tracking.sessionEndsAt;a.useRpgItem('study');assert.equal(w.document.querySelector('#nativeDuration'),null);submitNativeForm(w,null,'Historia de Bolivia');const p=await x.ready();assert.equal(p.seconds,1800);assert.equal(a.studyList().length,0);assert.equal(a.rpgState().inv.study,1);
+  x.advance(60000);await x.ack();const s=a.studyList()[0];assert.equal(s.startedAt,x.now);assert.equal(a.state.coins.breakUntil,x.now+1800000);assert.equal(a.rpgState().inv.study,0);assert.equal(a.state.tracking.sessionEndsAt,end);assert.equal(a.state.oneoff.length,0);assert.equal(a.state.coins.balance,5);
+}));
+
+test('study state restores pending delivery and rejects altered duration or penalty receipts in backups',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=await x.finish();const b=await a.buildMasterBackupJSON();assert.ok(a.validateBackup(b));const bad=JSON.parse(JSON.stringify(b));bad.state.studySessions[0].endsAt++;assert.throws(()=>a.validateBackup(bad),/estudio/);
+  a.closeStudyProof();const old=a.state;a.init();for(let i=0;i<100&&a.state===old;i++)await wait();await wait();assert.equal(a.studyList()[0].status,'pending');assert.equal(a.studyList()[0].id,s.id);assert.equal(a.state.oneoff.length,0);assert.equal(a.state.coins.balance,10);
+}));
+
+test('a crash after storing study task and proof recovers its normal rewards exactly once',()=>fixture(async({a})=>{
+  const now=Date.now(),ds=a.todayStr(),id='crashstudy',taskId='study_'+id;await a.seed({coins:{balance:0},studySessions:[{id,topic:'Recuperación',startedAt:now-1800000,endsAt:now,status:'submitted',penalty:5,taskId,taskDay:ds,rewardPending:true}],oneoff:[{id:taskId,text:'Estudio: Recuperación',date:ds}],log:{[ds]:{[taskId]:true}},timeLog:{[ds]:{tasks:{[taskId]:1800}}}});await a.dbSet(ds+'_'+taskId,JSON.stringify({taskName:'Estudio: Recuperación',image:studyCapture}));
+  a.settleStudies();await wait();await wait();assert.equal(a.state.coins.balance,2);a.settleStudies();await wait();assert.equal(a.studyList()[0].rewardPending,false);assert.equal(a.state.coins.balance,2);
+}));
+
+test('an IndexedDB image failure rolls back the study task and pending delivery together',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=await x.finish(),{IDBObjectStore}=require('fake-indexeddb'),put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(value,key){if(this.name==='evidence')throw new Error('No image space');return put.call(this,value,key);};
+  try{assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);}finally{IDBObjectStore.prototype.put=put;}
+  const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.oneoff.length,0);assert.equal(saved.studySessions[0].status,'pending');assert.equal(a.state.oneoff.length,0);assert.equal(Object.keys(await a.dbReadAllWithCursor()).length,0);assert.equal(a.state.coins.balance,10);
 }));

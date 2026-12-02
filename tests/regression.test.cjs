@@ -24,6 +24,7 @@ const instrumented = source.replace('  /* ===================== Arranque =======
     periodSummary, openAIPlanPreview, validateAIPlan, generateAIPlan, resetAll,
     rpgState,xpForLevel,nowMs,openShopModal,welcomeAvailability,claimWelcomePack,
       beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,handleNativeReturn,refreshGoogleFromGesture,
+      studyList,pendingStudy,settleStudies,resolveStudy,closeStudyProof,openStudyProof,
       get nativeRequest(){return nativeRequest;},
     setNativeLaunch(fn){launchNativeTimer=fn;},
     useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,useCoin,buyShopItem,updateLiveTimers,tickCoins,markDone,unmarkDone,creditCompletionCoins,
@@ -263,7 +264,7 @@ test('RPG inventory works on mobile and keeps the original permissions shop reac
   assert.equal(await page.locator('[data-rpg-buy]').count(),0);
   assert.match(await page.locator('[data-commerce-view="inventory"]').innerText(),/1 disponible/);
   await page.locator('[data-action="commerce-section"][data-section="shop"]').first().click();
-  assert.equal(await page.locator('[data-rpg-buy]').count(),6);
+  assert.equal(await page.locator('[data-rpg-buy]').count(),7);
 }));
 
 test('roulette reroll spends one ticket and returns to roulette before starting a task',async()=>withPage(async page=>{
@@ -635,4 +636,20 @@ test('pending task evidence saves independently, shows pending in gallery, then 
   await page.locator('#viewEvidenceCloseBtn').click();await page.locator('[data-tab="evidencias"]').click();await page.waitForFunction(()=>document.querySelector('#evGalleryContainer').textContent.includes('Pendiente · evidencia guardada'));await page.locator('[data-tab="hoy"]').click();
   await page.locator('[data-action="toggle-task"][data-id="pending-evidence"]').click();await page.waitForFunction(()=>appTest.state.coins.balance===2);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),2);assert.ok(await page.evaluate(()=>appTest.state.log[appTest.todayStr()]['pending-evidence']));
+}));
+
+test('study stone is free, starts after Android receipt, resumes after thirty minutes and requires an image to become a task',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{window.studyClock=Date.now();appTest.setNow(()=>window.studyClock);await appTest.seed({coins:{balance:0},tracking:{status:'thinking',startTime:window.studyClock,sessionEndsAt:window.studyClock+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome'});appTest.setNativeLaunch(uri=>window.studyIntent=uri);appTest.openShopModal();});
+  await page.locator('[data-rpg-buy="study"]').click();assert.equal(await page.evaluate(()=>appTest.state.coins.balance),0);await page.locator('[data-section="inventory"]').first().click();await page.locator('[data-rpg-use="study"]').click();await page.locator('#nativeLabel').fill('Historia de Bolivia');await page.locator('#nativeSetupModal button[type="submit"]').click();await page.waitForFunction(()=>appTest.nativeRequest?.seconds===1800);
+  assert.equal(await page.evaluate(()=>appTest.rpgState().inv.study),1);assert.equal(await page.evaluate(()=>appTest.studyList().length),0);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
+  await page.evaluate(async()=>{const p=appTest.nativeRequest,n=Date.now();await appTest.receiveNativeAck(p.nonce,n,n+1800000);window.studyClock=appTest.studyList()[0].endsAt+1;appTest.updateLiveTimers();});await page.locator('#studyProofModal').waitFor();assert.equal(await page.locator('#studyProofSubmit').isDisabled(),true);assert.equal(await page.locator('#studyProofModal textarea').count(),0);assert.equal(await page.evaluate(()=>appTest.state.coins.breakUntil),0);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
+  const screenshot=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=480;const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,640,480);ctx.fillStyle='black';ctx.fillText('Historia de Bolivia — apuntes de estudio',20,50);return c.toDataURL('image/png').split(',')[1];});await page.locator('#studyScreenshot').setInputFiles({name:'captura-estudio.png',mimeType:'image/png',buffer:Buffer.from(screenshot,'base64')});await page.waitForFunction(()=>!document.querySelector('#studyProofSubmit').disabled);await page.locator('#studyProofSubmit').click();await page.waitForFunction(()=>appTest.studyList()[0]?.status==='submitted'&&appTest.state.coins.balance===2);
+  assert.equal(await page.evaluate(()=>appTest.state.oneoff[0].text),'Estudio: Historia de Bolivia');assert.equal(await page.locator('#studyProofModal').count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),1);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),2);
+}));
+
+test('postponing study evidence is free, while explicitly declining charges five once without creating a task',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{const now=Date.now();await appTest.seed({coins:{balance:8},studySessions:[{id:'declinestudy',topic:'Lectura',startedAt:now-1800001,endsAt:now-1,status:'pending',penalty:5}]});appTest.settleStudies();await appTest.persist();});await page.locator('[data-action="study-later"]').click();assert.equal(await page.evaluate(()=>appTest.state.coins.balance),8);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
+  await page.locator('[data-action="study-proof"]').click();page.once('dialog',d=>d.accept());await page.locator('#studyProofDecline').click();await page.waitForFunction(()=>appTest.studyList()[0].status==='declined');assert.equal(await page.evaluate(()=>appTest.state.coins.balance),3);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);assert.equal(await page.locator('#studyProofModal').count(),0);
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),3);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
 }));
