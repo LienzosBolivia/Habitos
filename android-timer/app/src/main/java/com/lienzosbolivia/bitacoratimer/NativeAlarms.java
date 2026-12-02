@@ -13,6 +13,24 @@ final class NativeAlarms {
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("native_alarms_v2",Context.MODE_PRIVATE);}
     static JSONObject read(Context c,String id){try{return new JSONObject(prefs(c).getString(id,"{}"));}catch(Exception e){return new JSONObject();}}
     static List<JSONObject> all(Context c){List<JSONObject> out=new ArrayList<>();for(String id:prefs(c).getAll().keySet()){JSONObject v=read(c,id);if(v.has("id"))out.add(v);}Collections.sort(out,(a,b)->Long.compare(a.optLong("end"),b.optLong("end")));return out;}
+    static final String CLEAN_HISTORY="com.lienzosbolivia.bitacoraalarms.CLEAN_HISTORY";
+    static Intent cleanupIntent(Context c){return new Intent(c,AlarmReceiver.class).setAction(CLEAN_HISTORY).setData(Uri.parse("bitacora-alarm://history-cleanup"));}
+    static PendingIntent cleanupPending(Context c){return PendingIntent.getBroadcast(c,0,cleanupIntent(c),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+    static int pruneHistory(Context c,long now){
+        int removed=0;android.content.SharedPreferences.Editor edit=prefs(c).edit();
+        AlarmManager alarms=(AlarmManager)c.getSystemService(Context.ALARM_SERVICE);
+        NotificationManager notifications=(NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE);
+        for(JSONObject v:all(c))if(AlarmHistory.expired(v.optLong("start"),v.optLong("end"),now,TimeZone.getDefault())){
+            String id=v.optString("id");PendingIntent expired=pending(c,id);alarms.cancel(expired);expired.cancel();show(c,id).cancel();
+            notifications.cancel(id,7101);notifications.cancel(id,7102);edit.remove(id);removed++;
+        }
+        if(removed>0)edit.commit();return removed;
+    }
+    static void maintainHistory(Context c){
+        long now=System.currentTimeMillis();pruneHistory(c,now);
+        // Housekeeping is silent and inexact; it never takes an exact user-alarm slot.
+        ((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).set(AlarmManager.RTC_WAKEUP,AlarmHistory.nextCleanup(now,TimeZone.getDefault()),cleanupPending(c));
+    }
     static Intent ring(Context c,String id){return new Intent(c,AlarmReceiver.class).setData(Uri.parse("bitacora-alarm://ring/"+id)).putExtra("id",id);}
     static PendingIntent pending(Context c,String id){return PendingIntent.getBroadcast(c,0,ring(c,id),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
     static PendingIntent show(Context c,String id){return PendingIntent.getActivity(c,0,new Intent(c,MainActivity.class).setData(Uri.parse("bitacora-alarm://timer?op=status&id="+id)),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}

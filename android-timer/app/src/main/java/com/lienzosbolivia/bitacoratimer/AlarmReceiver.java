@@ -4,7 +4,9 @@ import android.os.Build;
 
 public final class AlarmReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c,Intent i){
-        if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())){
+        if(NativeAlarms.CLEAN_HISTORY.equals(i.getAction())){NativeAlarms.maintainHistory(c);return;}
+        if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())||Intent.ACTION_TIME_CHANGED.equals(i.getAction())||Intent.ACTION_TIMEZONE_CHANGED.equals(i.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())){
+            NativeAlarms.maintainHistory(c);
             for(org.json.JSONObject v:NativeAlarms.all(c))if(v.optBoolean("armed")&&v.optLong("end")>System.currentTimeMillis())try{NativeAlarms.register(c,v);}catch(RuntimeException ignored){}
             return;
         }

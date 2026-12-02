@@ -4475,7 +4475,7 @@ function defaultState(){
       var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
     }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
-    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.1.0/bitacora-alarmas-2.1.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
   }
   function addIndependentTimer(){
     if(isNativeAndroid()){nativeInputForm('Añadir temporizador','custom',function(minutes,label){beginNativeRequest({kind:'custom'},Math.max(1,Math.round(minutes*60)),label);});return;}
@@ -4528,8 +4528,22 @@ function defaultState(){
     var seconds=Math.ceil((entry.at-nowMs())/1000);if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
     return activationUri({nonce:entry.id,seconds:seconds,label:entry.label});
   }
+  function pruneNativeHistory(){
+    if(!state||!dataReady||window.isImportingBackup)return;
+    var now=nowMs(),d=new Date(now),day=dateToStr(d),cutoff=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();
+    if(nativeTimerData.cleanedDay===day)return;
+    var changed=false,localChanged=false;
+    Object.keys(state.nativeArmed||{}).forEach(function(id){var e=state.nativeArmed[id];if((e.at>0&&e.at<cutoff&&e.at<now-65000)||(!e.at&&e.started>0&&e.started<cutoff)){delete state.nativeArmed[id];changed=true;}});
+    Object.keys(nativeTimerData.sent||{}).forEach(function(id){var e=nativeTimerData.sent[id];if(e.at>0&&e.at<cutoff&&e.at<now-65000){delete nativeTimerData.sent[id];localChanged=true;}});
+    Object.keys(nativeTimerData.cancelled||{}).forEach(function(key){var at=Number(key.slice(key.lastIndexOf('|')+1));if(at>0&&at<cutoff){delete nativeTimerData.cancelled[key];localChanged=true;}});
+    if(now>=cutoff+120000){nativeTimerData.cleanedDay=day;localChanged=true;}
+    if(localChanged)saveNativeTimers();
+    if(changed){nativeTimerRows='';persist();}
+    // nativeApplied receipts intentionally survive: deleting history must not permit a second charge.
+  }
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
+    pruneNativeHistory();
     var box=document.getElementById('nativeTimerPanel');if(!box)return;
     if(nativeWaiting()){var waitingSignature='waiting:'+nativeRequest.nonce+':'+nativeRequest.ready+':'+!!nativeRequest.ack+':'+!!(nativeRequest.dispatchedAt&&Date.now()-nativeRequest.dispatchedAt>=10000);if(nativeTimerRows!==waitingSignature){renderNativeActivation(box);nativeTimerRows=waitingSignature;}return;}
     var entries=nativeTimerDesired();if(resumeUnconfirmedNativeTimer(entries))return;var now=nowMs(),stale=Object.keys(nativeTimerData.sent).filter(function(id){var e=nativeTimerData.sent[id];return e.at>now&&!entries.some(function(x){return x.id===id;});});
@@ -6151,7 +6165,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
       '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.0.0/bitacora-alarmas-2.0.0.apk">Actualizar puente</a>' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.1.0/bitacora-alarmas-2.1.0.apk">Actualizar puente</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
         '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
         '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +

@@ -19,7 +19,7 @@ function openApp(){
       get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
       setNativeLaunch(fn){launchNativeTimer=fn;},
-      nativeTimerDesired,nativeTimerIntent,updateNativeTimers,testNativeTimer,useCalendarForAlarm,calendarHasAlarm,
+      pruneNativeHistory,nativeTimerDesired,nativeTimerIntent,updateNativeTimers,testNativeTimer,useCalendarForAlarm,calendarHasAlarm,
       get nativeTimers(){return nativeTimerData;},
       connectCalendar,calendarDesired,syncCalendarAlarms,calendarEventId,calendarAt,calendarStatus,
       get calendar(){return calendarSession;},get calendarError(){return calendarError;},
@@ -1105,4 +1105,13 @@ test('saving proof leaves a task pending and unpaid until independently marked, 
 test('empty proof cannot be saved and pending proof survives backup and restore without completion',()=>fixture(async({a,w})=>{
   const ds=a.todayStr();await a.seed({oneoff:[{id:'pending-proof',text:'Trabajo pendiente',date:ds}]});a.openEditEvidenceModal(ds,'pending-proof');await wait();w.document.querySelector('#evidenceNote').value='   ';a.saveEvidence();await wait();assert.equal(await a.dbGet(ds+'_pending-proof'),null);assert.equal(w.document.querySelector('#evidenceSaveBtn').disabled,false);
   w.document.querySelector('#evidenceNote').value='Trabajo en proceso';a.saveEvidence();await wait();await wait();const backup=await a.buildMasterBackupJSON();const validated=a.validateBackup(backup);assert.ok(validated);assert.equal(backup.state.log[ds]?.['pending-proof'],undefined);assert.equal(backup.state.coins.balance,0);assert.ok(backup.evidenceByYear[ds.slice(0,4)][ds+'_pending-proof']);await a.commitRestoredBackup(backup.state,validated);const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.log[ds]?.['pending-proof'],undefined);assert.ok(await a.dbGet(ds+'_pending-proof'));
+}));
+
+
+test('daily native history cleanup retains future alarms and payment receipts without changing wallet or evidence',()=>fixture(async({a})=>{
+  const real=Date.now(),d=new Date(real),today=new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime();let now=today+120000;a.setNow(()=>now);await a.seed({coins:{balance:12},nativeApplied:{old:today-180000},nativeArmed:{old:{at:today-120000,started:today-300000},future:{at:today+600000,started:today-10000},zero:{at:0,started:today-180000}}});
+  a.state.nativeArmed.old={at:today-120000,started:today-300000};a.state.nativeArmed.zero={at:0,started:today-180000};a.nativeTimers.sent.old={at:today-120000};a.nativeTimers.sent.future={at:today+600000};delete a.nativeTimers.cleanedDay;
+  await a.dbSet(a.todayStr()+'_proof',JSON.stringify({note:'Evidencia conservada'}));a.pruneNativeHistory();
+  assert.equal(a.state.nativeArmed.old,undefined);assert.equal(a.state.nativeArmed.zero,undefined);assert.ok(a.state.nativeArmed.future);assert.equal(a.nativeTimers.sent.old,undefined);assert.ok(a.nativeTimers.sent.future);assert.equal(a.state.nativeApplied.old,today-180000);assert.equal(a.state.coins.balance,12);assert.ok(await a.dbGet(a.todayStr()+'_proof'));
+  a.pruneNativeHistory();assert.ok(a.state.nativeArmed.future);
 }));
