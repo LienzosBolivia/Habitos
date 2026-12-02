@@ -16,6 +16,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){super.onCreate(b);load(getIntent());}
     @Override public void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);load(i);}
     private void load(Intent i){
+        NativeAlarms.maintainHistory(this);
         handled=false;askedExact=false;askedNotifications=false;id=null;seconds=-1;
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(28,48,28,28);message=new TextView(this);message.setTextSize(18);box.addView(message);setContentView(box);
         Uri u=i.getData();

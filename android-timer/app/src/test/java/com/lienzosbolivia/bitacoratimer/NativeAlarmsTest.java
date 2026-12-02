@@ -46,4 +46,23 @@ public class NativeAlarmsTest {
         tags.clear();for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())tags.add(n.getTag());
         assertFalse(tags.contains(first));assertTrue(tags.contains(second));controller.destroy();
     }
+
+    @Test public void dailyCleanupRemovesOnlyPriorDayHistoryAndPreservesUpcomingAlarm()throws Exception{
+        long now=System.currentTimeMillis(),today=AlarmHistory.dayStart(now,java.util.TimeZone.getDefault());
+        NativeAlarms.arm(context,first,180,"Vieja");JSONObject future=NativeAlarms.arm(context,second,600,"Futura");
+        JSONObject old=NativeAlarms.read(context,first);old.put("start",today-3600000).put("end",today-120000);
+        String receipt="cccccccccccccccccccccccccccccccc";
+        NativeAlarms.prefs(context).edit().putString(first,old.toString()).putString(receipt,new JSONObject().put("id",receipt).put("start",today-3600000).put("end",0).toString()).commit();
+        assertEquals(2,NativeAlarms.pruneHistory(context,now));assertFalse(NativeAlarms.read(context,first).has("id"));assertFalse(NativeAlarms.read(context,receipt).has("id"));
+        assertEquals(future.getLong("end"),NativeAlarms.read(context,second).getLong("end"));assertEquals(1,Shadows.shadowOf(manager).getScheduledAlarms().size());
+        assertEquals(0,NativeAlarms.pruneHistory(context,now));
+    }
+    @Test public void cleanupBroadcastReschedulesOneSilentDailyJobWithoutStartingAlarmAudio()throws Exception{
+        NativeAlarms.arm(context,first,180,"Activa");
+        new AlarmReceiver().onReceive(context,NativeAlarms.cleanupIntent(context));
+        assertTrue(NativeAlarms.read(context,first).optBoolean("armed"));assertEquals(2,Shadows.shadowOf(manager).getScheduledAlarms().size());
+        assertNull(Shadows.shadowOf((android.app.Application)context).getNextStartedService());
+        new AlarmReceiver().onReceive(context,NativeAlarms.cleanupIntent(context));assertEquals(2,Shadows.shadowOf(manager).getScheduledAlarms().size());
+        assertNotEquals(NativeAlarms.cleanupPending(context),NativeAlarms.pending(context,first));
+    }
 }

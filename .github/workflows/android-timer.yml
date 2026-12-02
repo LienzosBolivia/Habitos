@@ -26,19 +26,20 @@ jobs:
       - name: Comprobar plazos y entradas
         run: |
           mkdir -p /tmp/timer-tests
-          javac -d /tmp/timer-tests android-timer/app/src/main/java/com/lienzosbolivia/bitacoratimer/TimerRequest.java android-timer/tests/TimerRequestTest.java
+          javac -d /tmp/timer-tests android-timer/app/src/main/java/com/lienzosbolivia/bitacoratimer/TimerRequest.java android-timer/app/src/main/java/com/lienzosbolivia/bitacoratimer/AlarmHistory.java android-timer/tests/TimerRequestTest.java android-timer/tests/AlarmHistoryTest.java
           java -cp /tmp/timer-tests TimerRequestTest
+          java -cp /tmp/timer-tests AlarmHistoryTest
       - run: gradle -p android-timer :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
-      - run: cp android-timer/app/build/outputs/apk/debug/app-debug.apk bitacora-alarmas-2.0.0.apk
+      - run: cp android-timer/app/build/outputs/apk/debug/app-debug.apk bitacora-alarmas-2.1.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: bitacora-temporizador-android
-          path: bitacora-alarmas-2.0.0.apk
+          path: bitacora-alarmas-2.1.0.apk
       - name: Publicar instalador
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view timer-bridge-v2.0.0 >/dev/null 2>&1; then
-            gh release create timer-bridge-v2.0.0 bitacora-alarmas-2.0.0.apk --target "$GITHUB_SHA" --title 'Bitácora · Alarmas Android 2.0.0' --notes 'Temporizadores independientes de Android con confirmación a Bitácora. Requiere permisos de alarmas exactas y notificaciones. No accede a cuentas, datos de hábitos ni internet. Instalación manual; verifica el temporizador y su sonido en tu teléfono. APK de distribución directa firmado con clave de depuración, sin publicación en Play Store.'
+          if ! gh release view timer-bridge-v2.1.0 >/dev/null 2>&1; then
+            gh release create timer-bridge-v2.1.0 bitacora-alarmas-2.1.0.apk --target "$GITHUB_SHA" --title 'Bitácora · Alarmas Android 2.1.0' --notes 'Limpieza diaria automática del historial de alarmas terminadas; conserva las alarmas futuras. Temporizadores independientes de Android con confirmación a Bitácora. Esta distribución usa una firma de depuración nueva: para pasar desde 2.0 es necesario desinstalar solo el puente Android anterior, lo que cancela sus alarmas pendientes, e instalar 2.1. La web y su bitácora no se desinstalan. Requiere permisos de alarmas exactas y notificaciones. No accede a cuentas, datos de hábitos ni internet. Instalación manual; verifica el temporizador y su sonido en tu teléfono. APK de distribución directa firmado con clave de depuración, sin publicación en Play Store.'
           fi
