@@ -141,3 +141,11 @@ La detección del puente usa también las pistas de plataforma y los recibos de 
 La evidencia y la marca de cumplimiento son acciones independientes. Cada tarea permite guardar y editar avances aunque esté pendiente; la galería y la vista de evidencia muestran su estado actual. Guardar una nota o foto no marca la tarea. Los bonos por tarea/subtarea, tiempo y hábito requieren evidencia válida y la correspondiente marca de cumplimiento, en cualquier orden, con los recibos existentes que evitan pagos duplicados. Desmarcar conserva la evidencia.
 
 El puente Android 2.1 limpia cada día el historial de alarmas vencidas de días anteriores y conserva las futuras, incluso si cruzan medianoche. El mantenimiento es silencioso e inexacto, con recuperación al abrir o reiniciar el teléfono. La web limpia sus registros técnicos antiguos sin borrar monedas, evidencia ni recibos de pago. Esta versión requiere reemplazar el APK 2.0 por la nueva firma de distribución; desinstalar el puente cancela sus temporizadores pendientes, por lo que conviene dejar que terminen antes. La web y sus datos se conservan.
+
+### Piedra del Estudio
+
+Objeto gratuito (nivel 1) de Tienda → Inventario. Antes de usarlo exige un tema específico y una sesión activa con más de 30 minutos restantes, para poder volver al sistema dentro de su horario original. Android confirma primero su alarma de 30 minutos; recién entonces se consume la piedra y empieza la pausa. No se modifica la alarma ni la fecha de fin de la sesión principal.
+
+Al terminar se reanuda el sistema y queda pendiente entregar una captura de pantalla PNG, JPG o WebP. El diálogo aparece al volver a la app y permite entregar, posponer sin cobrar o confirmar «No entregar captura». Una nota sola no sirve. Solo al entregar la imagen se guardan atómicamente una tarea completada con el tema, sus 30 minutos y su evidencia; recibe las recompensas normales de una tarea con evidencia, sin duplicarlas tras recargar.
+
+Rechazar explícitamente la entrega cobra 5 monedas una sola vez y no crea tarea ni evidencia. Si no hay saldo suficiente, se registra el resto para descontarlo de monedas posteriores sin dejar un saldo negativo. No se permite otra piedra mientras haya un estudio activo o una captura pendiente. Tanto pendientes como resoluciones y recibos se conservan en los respaldos.

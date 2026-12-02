@@ -1174,6 +1174,7 @@
   .task-item.has-reminder{
     flex-wrap:wrap;
   }
+  .study-panel p,#studyProofModal p{overflow-wrap:anywhere;}
   .task-main-row{
     display:flex;
     flex-wrap:wrap;
@@ -2910,6 +2911,7 @@ function defaultState(){
 
   /* RPG 3.0: pagos en medias monedas y XP en unidades de 1/120 para evitar redondeos diarios. */
   var SHOP_ITEMS = {
+    study: { name:"🪨 Piedra del Estudio", cost:0, minLvl:1, desc:"Pausa el sistema 30 minutos para estudiar un tema específico. Al terminar entrega una captura para registrarlo como tarea; rechazar la entrega cuesta 5 monedas." },
     reroll: { name:"🎟️ Ticket de Re-giro", cost:3, minLvl:3, desc:"Vuelve a girar la ruleta antes de iniciar la tarea." },
     booster: { name:"⚡ Duplicador de monedas ×2", cost:5, minLvl:3, desc:"Duplica las monedas de trabajo acreditadas durante 30 minutos. No cambia el tiempo de las tareas ni duplica los packs de bienvenida." },
     scroll: { name:"📱 Pase de scroll", cost:6, minLvl:1, desc:"Guárdalo y úsalo cuando quieras 10 minutos de tiempo libre en una aplicación." },
@@ -3228,21 +3230,121 @@ function defaultState(){
     if(nativeBlocked())return false;
     if(kind==="booster")return useBooster();
     var r=rpgState();
-    if(["scroll","game","social"].indexOf(kind)<0||r.inv[kind]<=0)return false;
+    if(["scroll","game","social","study"].indexOf(kind)<0||r.inv[kind]<=0)return false;
     if(!state.tracking||state.tracking.status==="inactive"){showToast("El sistema ya está apagado. Tu pase permanece en el inventario.");return false;}
     if(breakActive()){showToast("Ya tienes tiempo libre activo. No se gastó otro pase.");return false;}
-    if(isNativeAndroid()&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},600,SHOP_ITEMS[kind].name);});return false;}
-    var questions={scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
+    if(kind==='study'&&pendingStudy()){showToast('Entrega o resuelve la captura pendiente antes de usar otra Piedra del Estudio.');return false;}
+    if(kind==='study'&&(!state.tracking.sessionEndsAt||state.tracking.sessionEndsAt-nowMs()<=STUDY_SECONDS*1000)){showToast('Necesitas más de 30 minutos restantes en tu sesión para estudiar y volver al sistema. No se gastó la piedra.');return false;}
+    var duration=kind==='study'?STUDY_SECONDS:600;
+    if(isNativeAndroid()&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,kind==='study'?'study':'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},duration,SHOP_ITEMS[kind].name);});return false;}
+    var questions={study:"¿Qué tema específico vas a estudiar durante 30 minutos?",scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
     var answer=nativeApplying?confirmedAnswer:prompt(questions[kind]);if(answer===null)return false;
-    answer=String(answer).trim().slice(0,80);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
-    if(beginNativeRequest({kind:"item",item:kind,answer:answer},600,SHOP_ITEMS[kind].name))return false;
+    answer=String(answer).trim().slice(0,120);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
+    if(beginNativeRequest({kind:"item",item:kind,answer:answer},duration,SHOP_ITEMS[kind].name))return false;
     flushTime();
     var tr=state.tracking,c=coinState(),at=nowMs();
     tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=null;
-    r.inv[kind]--;c.breakUntil=at+10*60000;c.breakLabel=SHOP_ITEMS[kind].name+": "+answer;
+    r.inv[kind]--;c.breakUntil=at+duration*1000;c.breakLabel=SHOP_ITEMS[kind].name+": "+answer;
+    if(kind==='study'){
+      studyList().push({id:uid(),topic:answer,startedAt:at,endsAt:at+duration*1000,status:'active',penalty:STUDY_PENALTY});
+    }
     recordCoinTransaction(c,0,"item-use",{label:"Usaste "+SHOP_ITEMS[kind].name+" · "+answer,item:kind});
-    persist();renderActiveTab();updateCoinBar();showToast("🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");maybeOpenNativeTimer("break");return true;
+    persist();renderActiveTab();updateCoinBar();showToast(kind==='study'?"🪨 Estudio activado: 30 minutos. Al terminar, entrega la captura.":"🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");maybeOpenNativeTimer("break");return true;
   }
+
+  /* ===================== Piedra del Estudio ===================== */
+  var STUDY_SECONDS=1800,STUDY_PENALTY=5,studyBusy=false,studyModalId=null,studyDismissed={};
+  function studyList(){if(!state.studySessions)state.studySessions=[];return state.studySessions;}
+  function pendingStudy(){return studyList().find(function(s){return s.status==='active'||s.status==='pending';});}
+  function studyImageValid(image){return typeof image==='string'&&/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=\s]+$/.test(image)&&image.length<12*1024*1024;}
+  function collectStudyPenalty(root){
+    var c=root.coins;if(!c)return false;var changed=false;
+    (root.studySessions||[]).forEach(function(s){if(s.status!=='declined'||!(s.penaltyRemaining>0)||!(c.balance>0))return;
+      var paid=Math.min(c.balance,s.penaltyRemaining);paid=Math.round(paid*100)/100;
+      c.balance=Math.round((c.balance-paid)*100)/100;s.penaltyRemaining=Math.round((s.penaltyRemaining-paid)*100)/100;
+      recordCoinTransaction(c,-paid,'study-penalty',{label:'Piedra del Estudio sin captura · '+s.topic,studyId:s.id});changed=true;
+    });return changed;
+  }
+  function validateStudySessions(rows){
+    if(!Array.isArray(rows)||rows.length>10000)throw new Error('Sesiones de estudio inválidas.');var ids={};
+    rows.forEach(function(s){
+      if(!isRecord(s)||typeof s.id!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(s.id)||ids[s.id]||typeof s.topic!=='string'||!s.topic.trim()||s.topic.length>120||!Number.isFinite(s.startedAt)||s.startedAt<=0||s.endsAt-s.startedAt!==STUDY_SECONDS*1000||['active','pending','submitted','declined'].indexOf(s.status)<0||s.penalty!==STUDY_PENALTY)throw new Error('Sesión de estudio inválida.');
+      ids[s.id]=true;
+      if(s.status==='declined'&&(!Number.isFinite(s.penaltyRemaining)||s.penaltyRemaining<0||s.penaltyRemaining>STUDY_PENALTY))throw new Error('Penalización de estudio inválida.');
+      if(s.status==='submitted'&&(typeof s.taskId!=='string'||s.taskId!=='study_'+s.id||!/^\d{4}-\d{2}-\d{2}$/.test(s.taskDay||'')))throw new Error('Recibo de estudio inválido.');
+    });
+  }
+  function settleStudies(){
+    if(!state||!dataReady||window.isImportingBackup||studyBusy)return;var changed=false;
+    studyList().forEach(function(s){
+      if(s.status==='active'&&nowMs()>=s.endsAt){s.status='pending';changed=true;}
+      if(s.status==='submitted'&&s.rewardPending){
+        var c=coinState(),receipt=(c.completionRewards||{})['task:'+s.taskId];
+        if(!completionTask(s.taskId)||(receipt&&receipt.paid.main&&(c.credited||{})[s.taskDay+'_'+s.taskId]>=STUDY_SECONDS)){s.rewardPending=false;changed=true;}
+        else creditTaskCoins(s.taskDay,s.taskId);
+      }
+    });
+    if(collectStudyPenalty(state))changed=true;
+    if(changed){persist();updateCoinBar();}
+    maybePromptStudy();
+  }
+  function renderStudyPanel(){
+    var s=pendingStudy(),debt=studyList().reduce(function(n,x){return n+(x.penaltyRemaining||0);},0);
+    if(!s&&!debt)return '';
+    return '<section class="block study-panel"><div class="block-title">🪨 Piedra del Estudio</div>'+(s?'<p>'+escapeHtml(s.topic)+'</p><p>'+(s.status==='active'?'30 minutos de estudio en curso.':'Terminó el estudio. El sistema continúa; falta tu captura.')+'</p>'+(s.status==='pending'?'<button class="primary" data-action="study-proof" data-id="'+s.id+'">Entregar captura</button>':''):'')+(debt?'<p>Pendiente de pagar: <b>'+coinAmountLabel(debt)+' 🪙</b>. Se descontará del saldo disponible, hasta completar 5 por sesión sin captura.</p>':'')+'</section>';
+  }
+  function closeStudyProof(){if(studyBusy)return;var box=document.getElementById('studyProofModal');if(box)box.remove();if(studyModalId)studyDismissed[studyModalId]=true;studyModalId=null;}
+  function maybePromptStudy(){
+    if(document.hidden||studyBusy||nativeWaiting()||document.querySelector('.modal-overlay.open,.ai-preview'))return;
+    var s=studyList().find(function(x){return x.status==='pending'&&!studyDismissed[x.id];});if(s)openStudyProof(s.id);
+  }
+  function readStudyScreenshot(file){return new Promise(function(resolve,reject){
+    if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type)||file.size>15*1024*1024){reject(new Error('Selecciona una captura PNG, JPG o WebP de hasta 15 MB.'));return;}
+    var reader=new FileReader();reader.onerror=function(){reject(new Error('No se pudo leer la captura.'));};reader.onload=function(){
+      var img=new Image();img.onerror=function(){reject(new Error('La captura no se pudo abrir.'));};img.onload=function(){try{
+        if(!img.width||!img.height)throw new Error('Captura vacía.');var scale=Math.min(1,2048/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL('image/webp',0.88));
+      }catch(e){reject(e);}};img.src=reader.result;
+    };reader.readAsDataURL(file);
+  });}
+  function openStudyProof(id){
+    var s=studyList().find(function(x){return x.id===id;});if(!s||s.status!=='pending'||studyBusy)return;
+    closeStudyProof();studyModalId=id;var overlay=document.createElement('div');overlay.id='studyProofModal';overlay.className='modal-overlay open';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-labelledby','studyProofTitle');
+    overlay.innerHTML='<div class="modal-box"><h3 id="studyProofTitle">🪨 Evidencia del estudio</h3><p>'+escapeHtml(s.topic)+'</p><p class="modal-hint">Adjunta una captura de pantalla del material estudiado. Una nota sola no sirve. El sistema ya continúa funcionando.</p><label class="modal-file-label">Seleccionar captura de pantalla<input id="studyScreenshot" type="file" accept="image/png,image/jpeg,image/webp" /></label><div id="studyScreenshotPreview"></div><p id="studyProofError" role="alert"></p><div class="modal-actions" style="flex-wrap:wrap"><button class="primary" id="studyProofSubmit" data-action="study-submit" disabled>Guardar captura</button><button class="btn-secondary" data-action="study-later">Más tarde</button><button class="btn-secondary" id="studyProofDecline" data-action="study-decline">No entregar captura · −5 🪙</button></div></div>';
+    document.body.appendChild(overlay);var image=null,selection=0,input=overlay.querySelector('#studyScreenshot'),error=overlay.querySelector('#studyProofError'),submit=overlay.querySelector('#studyProofSubmit');
+    input.onchange=async function(){var seq=++selection;image=null;submit.disabled=true;error.textContent='';overlay.querySelector('#studyScreenshotPreview').replaceChildren();try{var data=await readStudyScreenshot(input.files[0]);if(seq!==selection||!overlay.isConnected)return;image=data;var preview=document.createElement('img');preview.src=data;preview.alt='Captura seleccionada';preview.style.cssText='max-width:100%;max-height:240px;object-fit:contain';overlay.querySelector('#studyScreenshotPreview').appendChild(preview);submit.disabled=false;}catch(e){if(seq===selection)error.textContent=e.message;}};
+    submit.onclick=async function(){submit.disabled=true;var ok=await resolveStudy(id,image,false);if(!ok&&overlay.isConnected){submit.disabled=!image;error.textContent='No se guardó. Conserva la captura y vuelve a intentar.';}};
+    overlay.querySelector('#studyProofDecline').onclick=function(){resolveStudy(id,null,true);};
+  }
+  function commitStudyOutcome(expected,next,evidenceKey,evidenceRaw){return new Promise(function(resolve,reject){
+    var reason=null,tx=db.transaction(['appData','evidence'],'readwrite'),store=tx.objectStore('appData'),read=store.get(STORAGE_KEY);
+    read.onsuccess=function(){try{if(read.result!==expected){reason=new Error('La bitácora cambió en otra pestaña. Recarga antes de entregar.');tx.abort();return;}store.put(JSON.stringify(next),STORAGE_KEY);if(evidenceKey)tx.objectStore('evidence').put(evidenceRaw,evidenceKey);}catch(e){reason=e;tx.abort();}};
+    tx.oncomplete=function(){resolve(true);};tx.onabort=tx.onerror=function(){reject(reason||tx.error||new Error('No se pudo guardar el estudio.'));};
+  });}
+  async function resolveStudy(id,image,decline){
+    if(!dataReady||window.isImportingBackup||studyBusy||nativeWaiting()||driveBusy||restorePreparing)return false;
+    var current=studyList().find(function(s){return s.id===id;});if(!current||current.status!=='pending'||nowMs()<current.endsAt)return false;
+    if(decline){if(!window.confirm('¿No entregar captura de «'+current.topic+'»?\nSe cobrarán 5 monedas una sola vez y no se creará ninguna tarea. Si tu saldo no alcanza, el resto quedará pendiente para descontarse de futuras monedas.'))return false;}
+    else if(!studyImageValid(image)){showToast('La evidencia requiere una captura de pantalla.');return false;}
+    studyBusy=true;window.isImportingBackup=true;var success=false,taskId=null,taskDay=null;
+    try{
+      await pendingLocalWrites;await pendingEvidenceWrites;await initDB();if(localSaveFailed)throw new Error('Resuelve el error de guardado antes de entregar el estudio.');
+      var expected=await storageGet(STORAGE_KEY),saved=expected?JSON.parse(expected):null,next=JSON.parse(JSON.stringify(state)),s=(next.studySessions||[]).find(function(x){return x.id===id;});
+      if(!saved||JSON.stringify(saved)!==JSON.stringify(state)||!s||s.status!=='pending')throw new Error('La bitácora cambió. Recarga antes de entregar.');
+      var evidenceKey=null,evidenceRaw=null;
+      if(decline){s.status='declined';s.penaltyRemaining=STUDY_PENALTY;s.resolvedAt=nowMs();collectStudyPenalty(next);}
+      else{
+        taskId='study_'+s.id;taskDay=dateToStr(new Date(s.endsAt));if(next.oneoff.some(function(t){return t.id===taskId;}))throw new Error('Este estudio ya tiene una tarea.');
+        var text='Estudio: '+s.topic;next.oneoff.push({id:taskId,text:text,date:taskDay,studySessionId:s.id});if(!next.log[taskDay])next.log[taskDay]={};next.log[taskDay][taskId]=true;
+        var tl=next.timeLog[taskDay]||(next.timeLog[taskDay]={thinking:0,tasks:{},subtasks:{}});if(!tl.tasks)tl.tasks={};tl.tasks[taskId]=STUDY_SECONDS;
+        s.status='submitted';s.resolvedAt=nowMs();s.taskId=taskId;s.taskDay=taskDay;s.rewardPending=true;
+        evidenceKey=taskDay+'_'+taskId;evidenceRaw=JSON.stringify({taskName:text,note:'Estudio específico de 30 minutos: '+s.topic,image:image,savedAt:new Date().toISOString(),studySessionId:s.id});
+      }
+      await commitStudyOutcome(expected,next,evidenceKey,evidenceRaw);state=next;localRevision++;markSyncPending();localSaveFailed=false;success=true;
+    }catch(e){showToast(e.message);}finally{studyBusy=false;window.isImportingBackup=false;}
+    if(success){closeStudyProof();render();updateCoinBar();queueCalendarSync();persist().then(function(ok){if(ok)autoSyncToDrive();});if(taskId)creditTaskCoins(taskDay,taskId);showToast(decline?'Estudio sin captura: penalización de 5 monedas registrada. No se creó ninguna tarea.':'Captura guardada. El estudio ya está en tu bitácora como tarea completada.');}
+    return success;
+  }
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&dataReady){studyDismissed={};settleStudies();}});
 
   function consumeReroll(){
     var r=rpgState(); if (r.inv.reroll<=0) return false;
@@ -3254,19 +3356,19 @@ function defaultState(){
   function renderCommerce(){
     var r=rpgState(), c=coinState(), lvl=getLevelFromXp(r.xp), inventory=commerceSection==="inventory";
     var total=Object.keys(SHOP_ITEMS).reduce(function(sum,k){return sum+r.inv[k];},0);
-    var icons={reroll:"🎟️",booster:"⚡",shield:"🛡️",scroll:"📱",game:"🎮",social:"🗣"};
-    var names={reroll:"Ticket de Re-giro",booster:"Duplicador ×2",shield:"Escudo de Racha",scroll:"Pase de scroll",game:"Pase de juego",social:"Pase social"};
+    var icons={study:"🪨",reroll:"🎟️",booster:"⚡",shield:"🛡️",scroll:"📱",game:"🎮",social:"🗣"};
+    var names={study:"Piedra del Estudio",reroll:"Ticket de Re-giro",booster:"Duplicador ×2",shield:"Escudo de Racha",scroll:"Pase de scroll",game:"Pase de juego",social:"Pase social"};
     var cards=Object.keys(SHOP_ITEMS).map(function(k){
       var it=SHOP_ITEMS[k], count=r.inv[k], locked=lvl<it.minLvl, canBuy=!locked&&(c.balance||0)>=it.cost;
       var action;
       if(inventory){
-        if(["booster","scroll","game","social"].indexOf(k)>=0&&count>0){
-          var usable=k==="booster"?!(r.coinBoostUntil>nowMs()):state.tracking.status!=="inactive"&&!breakActive();
+        if(["booster","scroll","game","social","study"].indexOf(k)>=0&&count>0){
+          var usable=k==="booster"?!(r.coinBoostUntil>nowMs()):state.tracking.status!=="inactive"&&!breakActive()&&(k!=="study"||(!pendingStudy()&&state.tracking.sessionEndsAt-nowMs()>STUDY_SECONDS*1000));
           action='<button class="primary" data-action="commerce-use" data-rpg-use="'+k+'" '+(usable?'':'disabled')+'>'+(k==='booster'&&r.coinBoostUntil>nowMs()?'×2 ya está activo':'Usar ahora')+'</button>'+
-            (!usable?'<small>'+(k==='booster'?'El duplicador ya está activo.':'Activa una sesión y termina tu permiso actual para usar este pase.')+'</small>':'');
+            (!usable?'<small>'+(k==='booster'?'El duplicador ya está activo.':k==='study'?'Necesitas más de 30 minutos de sesión, sin otro permiso ni captura de estudio pendiente.':'Activa una sesión y termina tu permiso actual para usar este pase.')+'</small>':'');
         } else action='<div class="commerce-hint">'+(count===0?'Aún no tienes este objeto.':k==='reroll'?'Se usa desde la ruleta, después del giro.':'Se aplica automáticamente para proteger tu racha.')+'</div>';
       } else action='<button class="'+(canBuy?'primary':'btn-secondary')+'" data-action="commerce-buy" data-rpg-buy="'+k+'" '+(canBuy?'':'disabled')+'>'+
-        (locked?'🔒 Se abre en Nv. '+it.minLvl:canBuy?'Comprar · '+it.cost+' 🪙':'Necesitas '+it.cost+' 🪙')+'</button>';
+        (locked?'🔒 Se abre en Nv. '+it.minLvl:canBuy?(it.cost===0?'Obtener gratis':'Comprar · '+it.cost+' 🪙'):'Necesitas '+it.cost+' 🪙')+'</button>';
       return '<article class="commerce-card '+(!inventory&&locked?'is-locked':'')+'"><div class="commerce-card-top"><span class="commerce-icon" aria-hidden="true">'+icons[k]+'</span><span class="commerce-chip">'+
         (inventory?'EN TU EQUIPAJE': 'NV. '+it.minLvl)+'</span></div><h3>'+names[k]+'</h3>'+
         (inventory?'<div class="commerce-quantity">'+count+'<span> disponible'+(count===1?'':'s')+'</span></div>':'<div class="commerce-price">'+it.cost+' <span>🪙</span></div>')+
@@ -3763,6 +3865,7 @@ function defaultState(){
   /* Refresca los cronómetros visibles y ejecuta viajes en el tiempo */
   function updateLiveTimers(){
     if (!state || window.isImportingBackup) return; /* Bloqueo de seguridad durante restauraciones */
+    settleStudies();
     if(nativeWaiting()&&!nativeApplying){reconcileNativeAcrossTabs();updateNativeTimers();return;}
     if(resumeUnconfirmedNativeTimer(nativeTimerDesired()))return;
     settleFollowDays();
@@ -4282,12 +4385,12 @@ function defaultState(){
     var previous=document.activeElement,overlay=document.createElement('div');overlay.id='nativeSetupModal';overlay.className='modal-overlay open';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-labelledby','nativeSetupTitle');
     var form=document.createElement('form');form.className='modal-box';var heading=document.createElement('h3');heading.id='nativeSetupTitle';heading.textContent=title;form.appendChild(heading);
     var duration=null,name=null;
-    if(mode!=='item'){
+    if(mode!=='item'&&mode!=='study'){
       var caption=document.createElement('label');caption.textContent=mode==='session'?'Horas':'Minutos';caption.htmlFor='nativeDuration';form.appendChild(caption);
       duration=document.createElement('input');duration.id='nativeDuration';duration.name='duration';duration.type='number';duration.inputMode='decimal';duration.step='any';duration.min='0';duration.max=mode==='session'?'24':'1440';duration.required=mode!=='task';duration.placeholder=mode==='task'?'Vacío: sin límite':'';duration.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(duration);
     }
-    if(mode==='item'||mode==='custom'){
-      var label=document.createElement('label');label.textContent=mode==='item'?'Actividad':'Nombre';label.htmlFor='nativeLabel';form.appendChild(label);
+    if(mode==='item'||mode==='custom'||mode==='study'){
+      var label=document.createElement('label');label.textContent=mode==='study'?'Tema específico de estudio · 30 minutos':mode==='item'?'Actividad':'Nombre';label.htmlFor='nativeLabel';form.appendChild(label);
       name=document.createElement('input');name.id='nativeLabel';name.name='label';name.type='text';name.maxLength=120;name.required=true;name.value=mode==='custom'?'Temporizador':'';name.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(name);
     }
     var submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Confirmar y activar';form.appendChild(submit);
@@ -4296,7 +4399,7 @@ function defaultState(){
     function keyboard(e){if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}}
     cancel.onclick=close;form.onsubmit=function(event){event.preventDefault();event.stopPropagation();
       var value=duration&&duration.value!==''?Number(duration.value):0;
-      if(!Number.isFinite(value)||value<0||value>(mode==='session'?24:1440)||(mode!=='task'&&mode!=='item'&&value<=0)){duration.setCustomValidity('Introduce una duración válida.');duration.reportValidity();duration.setCustomValidity('');return;}
+      if(!Number.isFinite(value)||value<0||value>(mode==='session'?24:1440)||(mode!=='task'&&mode!=='item'&&mode!=='study'&&value<=0)){duration.setCustomValidity('Introduce una duración válida.');duration.reportValidity();duration.setCustomValidity('');return;}
       var text=name?name.value.trim():'';if(name&&!text){name.focus();return;}
       close();onConfirm(value,text);
     };
@@ -6163,7 +6266,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       stampHtml = '<div class="stamp-wrap"><div class="stamp stamp-enter"><div class="stamp-main">CUMPLIDO</div><div class="stamp-sub">Jornada completa</div></div></div>';
     }
     return (
-      '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
+      '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
       '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
         '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.1.0/bitacora-alarmas-2.1.0.apk">Actualizar puente</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
@@ -7760,7 +7863,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       else if(nativeRequest.ack)handleNativeReturn();return;
     }
     if(el&&(/^(INPUT|TEXTAREA|SELECT|A)$/.test(el.tagName)||['btnDriveAuth','btnDriveSync','btnDriveRestore','coinBtn'].indexOf(el.id)>=0))return;
-    if(action&&/^follow-/.test(action))return;
+    if(action&&/^(follow-|study-)/.test(action))return;
     if(['calendar-connect','use-coin','play-task','toggle-master','commerce-use','enable-alarm','native-add','native-device-android','native-dispatch','native-cancel-request','native-cancel-armed','save-follow-plan','follow-save-plan','follow-plan-confirm','follow-confirm'].indexOf(action)>=0)return;
     refreshGoogleFromGesture();
   }
@@ -7811,6 +7914,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     if (backup._meta && backup._meta.version > 3) throw new Error("Este respaldo requiere una versión más reciente de Bitácora.");
     var st = backup.state;
     if(st.coins&&st.coins.followPenaltyDue!==undefined&&(!Number.isFinite(st.coins.followPenaltyDue)||st.coins.followPenaltyDue<0))throw new Error("Penalizaciones pendientes inválidas.");
+    if(st.studySessions!==undefined)validateStudySessions(st.studySessions);
     if(st.follow!==undefined)validateFollowState(st.follow);
     if(st.coins&&st.coins.loans!==undefined)validateLoans(st.coins.loans);
     if(st.archiveLinks!==undefined){
@@ -8288,6 +8392,8 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     if (!el) return;
     var action = el.getAttribute("data-action");
     if (!dataReady || window.isImportingBackup) return;
+    if(action==='study-proof'){openStudyProof(el.getAttribute('data-id'));return;}
+    if(action==='study-later'){closeStudyProof();return;}
     if (action === "open-bonos") { activeTab="bonos";render();window.scrollTo(0,0);return; }
     if (action === "commerce-section") { commerceSection=el.getAttribute("data-section")==="inventory"?"inventory":"shop";activeTab="tienda";render();return; }
     if(action==="archive-preview"){openArchivePreview(el.getAttribute("data-id"));return;}
