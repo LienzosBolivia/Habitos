@@ -653,3 +653,43 @@ test('postponing study evidence is free, while explicitly declining charges five
   await page.locator('[data-action="study-proof"]').click();page.once('dialog',d=>d.accept());await page.locator('#studyProofDecline').click();await page.waitForFunction(()=>appTest.studyList()[0].status==='declined');assert.equal(await page.evaluate(()=>appTest.state.coins.balance),3);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);assert.equal(await page.locator('#studyProofModal').count(),0);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),3);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
 }));
+
+test('mobile project checkboxes and select all work across reload and Calendar',async()=>withPage(async page=>{
+  const ds=await page.evaluate(async()=>{
+    const today=appTest.todayStr();
+    const projects=['a','b','c'].map((id,i)=>({id,text:'Proyecto '+id,deadline:appTest.addDays(today,i-1),createdAt:today,status:'active',tasks:[{id:'task_'+id,text:'Ejecutar '+id,done:false}]}));
+    await appTest.seed({projects,selectedProjectByDate:{[today]:'b'}});
+    return today;
+  });
+  const choice=id=>page.locator('[data-action="select-project"][data-id="'+id+'"]');
+  const play=id=>page.locator('[data-action="play-task"][data-id="task_'+id+'"]');
+  assert.equal(await choice('b').isChecked(),true);
+  assert.equal(await choice('c').isChecked(),false);
+  assert.equal(await play('b').count(),1);
+  await choice('c').check();
+  assert.equal(await play('b').count(),1);
+  assert.equal(await play('c').count(),1);
+  await page.getByRole('button',{name:'Seleccionar todos'}).click();
+  assert.equal(await play('a').count(),1);
+  assert.equal(await page.locator('.project-choice input:checked').count(),3);
+  assert.equal(await page.getByRole('button',{name:'Seleccionar todos'}).isDisabled(),true);
+  await page.locator('[data-action="toggle-task"][data-id="task_b"]').click();
+  assert.equal(await page.evaluate(()=>appTest.state.projects.find(p=>p.id==='b').tasks[0].done),true);
+  await choice('b').uncheck();
+  assert.equal(await page.getByText('Ejecutar b',{exact:true}).count(),0);
+  assert.equal(await play('a').count(),1);
+  assert.equal(await play('c').count(),1);
+  await page.evaluate(()=>appTest.persist());
+  await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  assert.equal(await choice('a').isChecked(),true);
+  assert.equal(await choice('b').isChecked(),false);
+  assert.equal(await choice('c').isChecked(),true);
+  await page.locator('.nav-btn[data-tab="calendario"]').click();
+  await page.locator('[data-action="cal-select"][data-date="'+ds+'"]').click();
+  assert.equal(await choice('a').isChecked(),true);
+  await choice('b').check();
+  assert.equal(await page.locator('[data-action="toggle-task"][data-id="task_b"][aria-pressed="true"]').count(),1);
+  await page.locator('.nav-btn[data-tab="hoy"]').click();
+  assert.equal(await page.locator('.project-choice input:checked').count(),3);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+}));

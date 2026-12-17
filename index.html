@@ -1365,42 +1365,44 @@
     border:1px dashed var(--ink-700); border-radius:var(--radius-md);
   }
   /* ---------- Proyecto como Tarea Ejecutable ---------- */
-  .project-select-row {
+  .project-selector {
+    min-width: 0;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    background: var(--ink-800-solid);
+    border: 1px solid var(--ink-700);
+    border-radius: var(--radius-md);
+  }
+  .project-selector legend {
+    padding: 0 5px;
+    font-size: 12px;
+    color: var(--brass-300);
+    font-weight: 600;
+  }
+  .project-selector-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .project-selector-header button { padding: 7px 10px; font-size: 12px; }
+  .project-selector-header button:disabled { opacity: .5; cursor: default; }
+  .project-choice {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin-bottom: 12px;
-    flex-wrap: wrap;
-  }
-  .project-select-row label {
-    font-size: 12px;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.07em;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .project-select-control {
-    background: var(--ink-800-solid);
-    border: 1px solid var(--ink-700);
-    color: var(--text-light);
-    padding: 10px 12px;
-    border-radius: var(--radius-sm);
-    font-size: 14px;
-    font-family: var(--font-body);
-    flex: 1;
-    min-width: 180px;
+    padding: 9px 0;
+    border-top: 1px solid var(--ink-700);
     cursor: pointer;
-    color-scheme: dark;
   }
-  .project-select-control:focus {
-    outline: 2px solid var(--brass-300);
-    outline-offset: 2px;
-  }
-  .project-select-control option {
-    background: var(--ink-850);
-    color: var(--text-light);
-  }
+  .project-choice input { width: 20px; height: 20px; flex: 0 0 20px; accent-color: var(--brass-300); }
+  .project-choice span { min-width: 0; overflow-wrap: anywhere; }
+  .project-choice strong { display: block; font-size: 14px; font-weight: 500; color: var(--text-light); }
+  .project-choice small { display: block; font-size: 11px; color: var(--text-muted); margin-top: 3px; }
   .project-task-badge {
     display: inline-flex;
     align-items: center;
@@ -1472,20 +1474,6 @@
   .btn-add-proj-subtask-inline:hover {
     opacity: 1;
     text-decoration: underline;
-  }
-  .btn-rm-project-selection {
-    background: var(--ink-700);
-    border: 1px solid var(--ink-650);
-    color: var(--text-faint);
-    font-size: 11px;
-    padding: 6px 12px;
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    font-family: inherit;
-  }
-  .btn-rm-project-selection:hover {
-    color: var(--missed);
-    border-color: var(--missed);
   }
   .project-progress-bar-mini {
     width: 100%;
@@ -4076,6 +4064,40 @@ function defaultState(){
   }
 
   /* ===================== Lógica de tareas ===================== */
+  /* Los respaldos antiguos guardaban un solo ID por fecha. Leer ambos formatos
+     conserva la planificación previa; al editar un día, se guarda una lista de IDs. */
+  function selectedProjectIds(ds){
+    var saved = state.selectedProjectByDate && state.selectedProjectByDate[ds];
+    var ids = Array.isArray(saved) ? saved : (typeof saved === "string" ? [saved] : []);
+    return Array.from(new Set(ids.filter(function(id){ return typeof id === "string" && id.length > 0; })));
+  }
+
+  function activeProjectsForDay(){
+    /* Un proyecto vencido sigue activo hasta que se completa o elimina. */
+    return state.projects.filter(function(p){ return p.status === "active"; }).sort(function(a,b){
+      var da = a.deadline || "9999-12-31", db = b.deadline || "9999-12-31";
+      return da < db ? -1 : (da > db ? 1 : 0);
+    });
+  }
+
+  function updateProjectSelection(ds, ids){
+    if (!validArchiveDate(ds) || ds > todayStr() || nativeBlocked()) { renderActiveTab(); return; }
+    var tr = state.tracking;
+    var running = tr.status === "task" && tr.taskDs === ds && state.projects.find(function(p){
+      return selectedProjectIds(ds).indexOf(p.id) !== -1 && (p.tasks || []).some(function(t){ return t.id === tr.taskId; });
+    });
+    if (running && ids.indexOf(running.id) === -1){
+      showToast("Pausa o completa la tarea en ejecución antes de quitar su proyecto.");
+      renderActiveTab();
+      return;
+    }
+    if (!isRecord(state.selectedProjectByDate)) state.selectedProjectByDate = {};
+    if (ids.length) state.selectedProjectByDate[ds] = Array.from(new Set(ids));
+    else delete state.selectedProjectByDate[ds];
+    persist();
+    renderActiveTab();
+  }
+
   function getTasksForDate(ds){
     var tasks = [];
     /* Hábitos diarios */
@@ -4117,23 +4139,21 @@ function defaultState(){
         tasks.push({ id:r.id, text:r.text, type:"routine", routineTime: r.time || null, subtasks: routineSubs });
       }
     });
-    /* Proyecto seleccionado para este día (INYECCIÓN DE TAREAS) */
-    var selectedProjId = state.selectedProjectByDate && state.selectedProjectByDate[ds];
-    if (selectedProjId){
-      var p = state.projects.find(function(x){ return x.id === selectedProjId; });
-      if (p && p.status === "active" && p.deadline >= ds){
-        (p.tasks || []).forEach(function(pt){
-           tasks.push({
-             id: pt.id,
-             projectId: p.id,
-             projectName: p.text, /* Guardamos el nombre del proyecto como variable separada */
-             text: pt.text,       /* Nombre de la tarea 100% limpio */
-             type: "project-task", 
-             subtasks: pt.subtasks || []
-           });
+    /* Inyectar las tareas de todos los proyectos elegidos para esta fecha. */
+    var selectedIds = selectedProjectIds(ds);
+    if (selectedIds.length) activeProjectsForDay().forEach(function(p){
+      if (selectedIds.indexOf(p.id) === -1) return;
+      (p.tasks || []).forEach(function(pt){
+        tasks.push({
+          id: pt.id,
+          projectId: p.id,
+          projectName: p.text,
+          text: pt.text,
+          type: "project-task",
+          subtasks: pt.subtasks || []
         });
-      }
-    }
+      });
+    });
     return tasks;
   }
 
@@ -5620,54 +5640,34 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
 /* ===================== Selector de Proyecto (Tarea Ejecutable) ===================== */
   function renderProjectSelector(ds){
-    var today = todayStr();
-    var isFuture = ds > today;
-    /* Solo mostrar selector si no es futuro y hay proyectos activos válidos */
-    if (isFuture) return "";
-    
-    var currentSelected = state.selectedProjectByDate && state.selectedProjectByDate[ds];
-    var activeProjects = state.projects.filter(function(p){
-      return p.status === "active" && p.deadline >= ds;
-    }).sort(function(a, b){
-      return a.deadline < b.deadline ? -1 : (a.deadline > b.deadline ? 1 : 0);
-    }).slice(0, 1); /* FIFO = 1: solo se ofrece el proyecto con la fecha límite más próxima */
-    
-    if (activeProjects.length === 0 && !currentSelected) return "";
-    
-    /* Si hay un proyecto seleccionado, mostrar opción de quitarlo */
-    if (currentSelected){
-      var p = state.projects.find(function(x){ return x.id === currentSelected; });
-      var pName = p ? p.text : "Proyecto";
-      return (
-        '<div style="margin-bottom:12px; padding:10px 14px; background:var(--ink-800-solid); border:1px solid var(--brass-600); border-radius:var(--radius-md);">' +
-          '<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">' +
-            '<div>' +
-              '<div style="font-size:11px; color:var(--brass-300); text-transform:uppercase; letter-spacing:0.08em; font-weight:600; margin-bottom:3px;">📁 Proyecto seleccionado</div>' +
-              '<div style="font-size:14px; color:var(--text-light); font-weight:500;">' + escapeHtml(pName) + '</div>' +
-            '</div>' +
-            '<button class="btn-rm-project-selection" data-action="unselect-project" data-date="' + ds + '">Quitar proyecto</button>' +
-          '</div>' +
-        '</div>'
-      );
+    if (ds > todayStr()) return "";
+    var selectedIds = selectedProjectIds(ds);
+    var activeProjects = activeProjectsForDay();
+    if (!activeProjects.length && !selectedIds.length) return "";
+
+    var activeIds = activeProjects.map(function(p){ return p.id; });
+    var selectedCount = activeIds.filter(function(id){ return selectedIds.indexOf(id) !== -1; }).length;
+    function projectChoice(id, name, detail, selected){
+      return '<label class="project-choice">' +
+        '<input type="checkbox" data-action="select-project" data-date="' + ds + '" data-id="' + escapeHtml(id) + '"' + (selected ? ' checked' : '') + ' />' +
+        '<span><strong>' + escapeHtml(name) + '</strong><small>' + escapeHtml(detail) + '</small></span>' +
+      '</label>';
     }
-    
-    /* Selector de proyecto */
-    var options = '<option value="">— Seleccionar proyecto para trabajar hoy —</option>';
-    activeProjects.forEach(function(p){
-      var taskCount = p.tasks ? p.tasks.length : 0;
-      var doneCount = p.tasks ? p.tasks.filter(function(t){ return t.done; }).length : 0;
-      var progress = taskCount ? Math.round((doneCount/taskCount)*100) : 0;
-      options += '<option value="' + p.id + '">' + escapeHtml(p.text) + ' (' + doneCount + '/' + taskCount + ' tareas, ' + progress + '%) · Vence ' + formatDateShort(p.deadline) + '</option>';
+    var choices = activeProjects.map(function(p){
+      var taskCount = (p.tasks || []).length;
+      var doneCount = (p.tasks || []).filter(function(t){ return t.done; }).length;
+      var deadlineLabel = validArchiveDate(p.deadline) ? (p.deadline < ds ? "Venció " : "Vence ") + formatDateShort(p.deadline) : "Sin fecha límite";
+      return projectChoice(p.id, p.text, doneCount + "/" + taskCount + " tareas · " + deadlineLabel, selectedIds.indexOf(p.id) !== -1);
+    }).join("");
+    /* Permitir retirar una selección antigua aunque el proyecto ya no esté activo. */
+    selectedIds.filter(function(id){ return activeIds.indexOf(id) === -1; }).forEach(function(id){
+      var p = state.projects.find(function(x){ return x.id === id; });
+      choices += projectChoice(id, p ? p.text : "Proyecto eliminado", "Ya no está activo · desmarca para quitarlo", true);
     });
-    
-    return (
-      '<div class="project-select-row">' +
-        '<label for="proj-select-' + ds + '">📁 Proyecto:</label>' +
-        '<select id="proj-select-' + ds + '" class="project-select-control" data-action="select-project" data-date="' + ds + '">' +
-          options +
-        '</select>' +
-      '</div>'
-    );
+    return '<fieldset class="project-selector"><legend>📁 Proyectos del día</legend>' +
+      '<div class="project-selector-header"><span>' + selectedCount + ' de ' + activeProjects.length + ' activos seleccionados</span>' +
+      (activeProjects.length ? '<button type="button" class="btn-secondary" data-action="select-all-projects" data-date="' + ds + '"' + (selectedCount === activeProjects.length ? ' disabled' : '') + '>Seleccionar todos</button>' : '') +
+      '</div>' + choices + '</fieldset>';
   }
 
   function addFormHtml(date, withRepeat){
@@ -8513,22 +8513,9 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 } else if (action === "delete-project"){
       deleteProject(el.getAttribute("data-id"));
 
-    } else if (action === "select-project"){
+    } else if (action === "select-all-projects"){
       var selDs = el.getAttribute("data-date");
-      var projId = el.value;
-      if (!projId) return;
-      if (!state.selectedProjectByDate) state.selectedProjectByDate = {};
-      state.selectedProjectByDate[selDs] = projId;
-      persist(); renderActiveTab();
-      showToast("Proyecto seleccionado para hoy.");
-
-    } else if (action === "unselect-project"){
-      var unselDs = el.getAttribute("data-date");
-      if (state.selectedProjectByDate && state.selectedProjectByDate[unselDs]){
-        delete state.selectedProjectByDate[unselDs];
-      }
-      persist(); renderActiveTab();
-      showToast("Proyecto removido.");
+      updateProjectSelection(selDs, selectedProjectIds(selDs).concat(activeProjectsForDay().map(function(p){ return p.id; })));
 
     } else if (action === "toggle-proj-task"){
       var tpid = el.getAttribute("data-pid");
@@ -8924,6 +8911,18 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
   /* ===================== Eventos: changes (Inputs y Selects) ===================== */
   document.addEventListener("change", function(e){
+    if (e.target.getAttribute("data-action") === "select-project"){
+      var ds = e.target.getAttribute("data-date");
+      var id = e.target.getAttribute("data-id");
+      var ids = selectedProjectIds(ds);
+      if (e.target.checked){
+        if (ids.indexOf(id) === -1 && activeProjectsForDay().some(function(p){ return p.id === id; })) ids.push(id);
+      } else {
+        ids = ids.filter(function(selected){ return selected !== id; });
+      }
+      updateProjectSelection(ds, ids);
+      return;
+    }
     if(e.target.getAttribute("data-action")==="follow-select"){selectFollowEntry(e.target.getAttribute("data-key"),e.target.checked);return;}
     /* Filtros de la galería de evidencia */
     if (e.target.id === "evFilterType" || e.target.id === "evFilterMonth") {

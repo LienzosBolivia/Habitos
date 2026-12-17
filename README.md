@@ -109,9 +109,13 @@ Cada operación guarda saldo, deuda y movimiento juntos en una transacción loca
 
 El duplicador de bienvenida se entrega el día 1 para nuevas semanas. Las semanas ya iniciadas con el calendario anterior conservan su duplicador del día 4, sin duplicar ni perder el premio. El precio actual del escudo es 5 monedas; conserva el requisito de nivel 5.
 
+## Proyectos en las tareas del día
+
+En **Hoy → Proyectos del día**, marca uno, varios o pulsa **Seleccionar todos** para incorporar las tareas de tus proyectos activos, incluidos los vencidos que todavía no completaste. Puedes desmarcar cada proyecto de forma independiente sin eliminarlo ni perder sus tareas o progreso. Si una tarea de ese proyecto está en ejecución, primero debes pausarla o completarla. La selección se guarda por fecha y también se puede editar en Calendario (hoy o días pasados); las selecciones antiguas de un solo proyecto siguen siendo válidas.
+
 ## Modo de seguimiento diario
 
-El habitáculo de Hoy incluye **Seguimiento de hoy**, debajo de la locomotora, con un interruptor propio. Al activarlo incluye las tareas principales de hoy (hábitos, rutinas, tareas puntuales y tareas del proyecto seleccionado) y añade automáticamente las nuevas tareas de ese día. **Elegir tareas y añadir subtareas** permite excluir principales o incluir subtareas explícitamente. Los permisos comprados no entran como trabajo a cumplir. La lista es independiente de las tareas originales: excluir no borra la tarea.
+El habitáculo de Hoy incluye **Seguimiento de hoy**, debajo de la locomotora, con un interruptor propio. Al activarlo incluye las tareas principales de hoy (hábitos, rutinas, tareas puntuales y tareas de todos los proyectos seleccionados) y añade automáticamente las nuevas tareas de ese día. **Elegir tareas y añadir subtareas** permite excluir principales o incluir subtareas explícitamente. Los permisos comprados no entran como trabajo a cumplir. La lista es independiente de las tareas originales: excluir no borra la tarea.
 
 Cada compromiso admite una hora de hoy y una duración opcional de 1 a 1440 minutos. En blanco significa ejecución sin límite, incluso si antes tenía un límite guardado. La propuesta de hora es aleatoria dentro de lo que queda del día (priorizando 06:00–22:30), editable antes de aceptar. Si faltan horarios se vuelve a preguntar al regresar a la app y cada cinco minutos de uso; **Decidir después** evita que el diálogo vuelva a abrirse cada segundo.
 

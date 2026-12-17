@@ -27,6 +27,7 @@ function openApp(){
       get calendar(){return calendarSession;},get calendarError(){return calendarError;},
       setCalendar(v){calendarSession=v;},
       init,initDB,defaultState,persist,storageGet,storageSet,dbSet,dbGet,dbReadAllWithCursor,
+      getTasksForDate,dayStats,
       handleAuthClick,ensureToken,requestDriveAuthorization,restoreDriveAuthorization,expireDriveAuthorization,driveTokenValid,silentTokenRenew,saveDriveSession,loadDriveSession,fetchDrive,disconnectDrive,failDriveAuthAttempt,
     get authAttempt(){return driveAuthAttempt;},get authToken(){return driveAccessToken;},get authExpiry(){return driveTokenExpiry;},get authEmail(){return driveUserEmail;},get identityPending(){return driveIdentityPending;},
     restoreAuthForTest(){driveSessionLoaded=false;restoreDriveAuthorization();},
@@ -1169,4 +1170,66 @@ test('an IndexedDB image failure rolls back the study task and pending delivery 
   IDBObjectStore.prototype.put=function(value,key){if(this.name==='evidence')throw new Error('No image space');return put.call(this,value,key);};
   try{assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);}finally{IDBObjectStore.prototype.put=put;}
   const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.oneoff.length,0);assert.equal(saved.studySessions[0].status,'pending');assert.equal(a.state.oneoff.length,0);assert.equal(Object.keys(await a.dbReadAllWithCursor()).length,0);assert.equal(a.state.coins.balance,10);
+}));
+
+test('daily project selection adds all active projects independently, preserving legacy IDs and progress',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr(),prior=a.addDays(ds,-1);
+  const project=(id,deadline,status='active')=>({id,text:'Proyecto '+id,createdAt:prior,deadline,status,tasks:[{id:'task_'+id,text:'Tarea '+id,done:false,subtasks:[{id:'sub_'+id,text:'Subtarea '+id,done:false}]}]});
+  await a.seed({
+    projects:[project('late',prior),project('near',ds),project('later',a.addDays(ds,2)),project('finished',ds,'completed')],
+    selectedProjectByDate:{[ds]:'near',[prior]:'later'},
+    oneoff:[{id:'ordinary',text:'Tarea normal',date:ds}]
+  });
+  const choice=id=>w.document.querySelector('[data-action="select-project"][data-id="'+id+'"]');
+  const taskIds=date=>plain(a.getTasksForDate(date).filter(t=>t.type==='project-task').map(t=>t.id));
+  assert.equal(choice('near').checked,true);
+  assert.equal(choice('finished'),null);
+  assert.deepEqual(taskIds(ds),['task_near']);
+  choice('later').click();
+  assert.deepEqual(taskIds(ds),['task_near','task_later']);
+  assert.deepEqual(plain(a.state.selectedProjectByDate[ds]),['near','later']);
+  w.document.querySelector('[data-action="select-all-projects"]').click();
+  assert.deepEqual(taskIds(ds),['task_late','task_near','task_later']);
+  assert.deepEqual(plain(a.dayStats(ds)),{total:4,done:0});
+  assert.equal(w.document.querySelector('[data-action="select-all-projects"]').disabled,true);
+  assert.equal(a.state.selectedProjectByDate[prior],'later');
+  assert.deepEqual(taskIds(prior),['task_later']);
+
+  a.setFollowEnabled(true);
+  for(const id of ['late','near','later']){
+    assert.ok(w.document.querySelector('[data-follow-key="task:task_'+id+'"]'));
+    assert.ok(w.document.querySelector('[data-action="play-task"][data-id="task_'+id+'"]'));
+  }
+  a.markDone(ds,'task_near');
+  assert.equal(a.state.projects.find(p=>p.id==='near').tasks[0].done,true);
+  assert.equal(a.state.projects.find(p=>p.id==='later').tasks[0].done,false);
+  choice('near').click();
+  assert.deepEqual(taskIds(ds),['task_late','task_later']);
+  assert.equal(w.document.querySelector('[data-follow-key="task:task_near"]'),null);
+  assert.equal(a.state.projects.find(p=>p.id==='near').tasks[0].done,true);
+  choice('near').click();
+  assert.equal(a.dayStats(ds).done,1);
+
+  a.playTask(ds,'task_later',null,60);
+  choice('later').click();
+  assert.equal(choice('later').checked,true,'a running task cannot disappear');
+  a.pauseTask();
+  choice('later').click();
+  assert.equal(choice('later').checked,false);
+  assert.deepEqual(taskIds(ds),['task_late','task_near']);
+  assert.equal(a.state.projects.find(p=>p.id==='later').tasks[0].subtasks.length,1);
+  await a.persist();
+  const saved=JSON.parse(await a.storageGet('bitacora-app-data'));
+  assert.deepEqual(new Set(saved.selectedProjectByDate[ds]),new Set(['late','near']));
+  assert.equal(saved.selectedProjectByDate[prior],'later');
+
+  const backup=await a.buildMasterBackupJSON();
+  assert.doesNotThrow(()=>a.validateBackup(backup));
+  choice('late').click(); choice('near').click();
+  assert.equal(a.state.selectedProjectByDate[ds],undefined);
+  assert.equal(a.state.selectedProjectByDate[prior],'later');
+  assert.equal(a.state.projects.length,4);
+  assert.equal(await a.importMasterBackup(new w.File([JSON.stringify(backup)],'projects.json')),true);
+  assert.deepEqual(taskIds(ds),['task_late','task_near']);
+  assert.deepEqual(taskIds(prior),['task_later']);
 }));
