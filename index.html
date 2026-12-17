@@ -1368,26 +1368,45 @@
   .project-selector {
     min-width: 0;
     margin: 0 0 12px;
-    padding: 10px 12px;
     background: var(--ink-800-solid);
     border: 1px solid var(--ink-700);
     border-radius: var(--radius-md);
   }
-  .project-selector legend {
-    padding: 0 5px;
-    font-size: 12px;
-    color: var(--brass-300);
-    font-weight: 600;
-  }
-  .project-selector-header {
+  .project-selector > summary {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
     gap: 8px;
-    margin-bottom: 8px;
-    font-size: 12px;
+    min-height: 46px;
+    padding: 10px 12px;
+    color: var(--brass-300);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    list-style: none;
+  }
+  .project-selector > summary::-webkit-details-marker { display: none; }
+  .project-selector > summary::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-right: 2px solid currentColor;
+    border-bottom: 2px solid currentColor;
+    transform: rotate(45deg) translateY(-2px);
+  }
+  .project-selector[open] > summary::after { transform: rotate(225deg) translateY(-2px); }
+  .project-selector-count {
+    margin-left: auto;
+    text-align: right;
     color: var(--text-muted);
+    font-size: 11px;
+    font-weight: 400;
+  }
+  .project-selector-content { padding: 0 12px 8px; }
+  .project-selector-header {
+    display: flex;
+    justify-content: flex-end;
+    padding-bottom: 8px;
   }
   .project-selector-header button { padding: 7px 10px; font-size: 12px; }
   .project-selector-header button:disabled { opacity: .5; cursor: default; }
@@ -5664,10 +5683,15 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       var p = state.projects.find(function(x){ return x.id === id; });
       choices += projectChoice(id, p ? p.text : "Proyecto eliminado", "Ya no está activo · desmarca para quitarlo", true);
     });
-    return '<fieldset class="project-selector"><legend>📁 Proyectos del día</legend>' +
-      '<div class="project-selector-header"><span>' + selectedCount + ' de ' + activeProjects.length + ' activos seleccionados</span>' +
-      (activeProjects.length ? '<button type="button" class="btn-secondary" data-action="select-all-projects" data-date="' + ds + '"' + (selectedCount === activeProjects.length ? ' disabled' : '') + '>Seleccionar todos</button>' : '') +
-      '</div>' + choices + '</fieldset>';
+    /* Mantener abierta la lista durante cambios de selección y otros rerenders
+       de la misma fecha/vista, pero plegarla al entrar, cambiar de vista o recargar. */
+    var previous = document.querySelector(".project-selector");
+    var isOpen = previous && previous.open && previous.getAttribute("data-date") === ds && previous.getAttribute("data-project-view") === activeTab;
+    return '<details class="project-selector" data-date="' + ds + '" data-project-view="' + activeTab + '"' + (isOpen ? ' open' : '') + '>' +
+      '<summary><span>📁 Proyectos del día</span><span class="project-selector-count">' + selectedCount + '/' + activeProjects.length + ' seleccionados</span></summary>' +
+      '<div class="project-selector-content">' +
+      (activeProjects.length ? '<div class="project-selector-header"><button type="button" class="btn-secondary" data-action="select-all-projects" data-date="' + ds + '"' + (selectedCount === activeProjects.length ? ' disabled' : '') + '>Seleccionar todos</button></div>' : '') +
+      choices + '</div></details>';
   }
 
   function addFormHtml(date, withRepeat){

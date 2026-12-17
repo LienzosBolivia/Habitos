@@ -1182,16 +1182,27 @@ test('daily project selection adds all active projects independently, preserving
   });
   const choice=id=>w.document.querySelector('[data-action="select-project"][data-id="'+id+'"]');
   const taskIds=date=>plain(a.getTasksForDate(date).filter(t=>t.type==='project-task').map(t=>t.id));
+  const picker=()=>w.document.querySelector('details.project-selector');
+  assert.equal(picker().open,false,'projects are collapsed on entry');
+  picker().querySelector('summary').click();
+  assert.equal(picker().open,true);
   assert.equal(choice('near').checked,true);
   assert.equal(choice('finished'),null);
   assert.deepEqual(taskIds(ds),['task_near']);
   choice('later').click();
+  assert.equal(picker().open,true,'selection does not close the dropdown');
+  assert.match(picker().querySelector('summary').textContent,/2\/3 seleccionados/);
   assert.deepEqual(taskIds(ds),['task_near','task_later']);
   assert.deepEqual(plain(a.state.selectedProjectByDate[ds]),['near','later']);
   w.document.querySelector('[data-action="select-all-projects"]').click();
   assert.deepEqual(taskIds(ds),['task_late','task_near','task_later']);
   assert.deepEqual(plain(a.dayStats(ds)),{total:4,done:0});
   assert.equal(w.document.querySelector('[data-action="select-all-projects"]').disabled,true);
+  assert.equal(picker().open,true);
+  picker().querySelector('summary').click();
+  assert.equal(picker().open,false);
+  assert.deepEqual(taskIds(ds),['task_late','task_near','task_later']);
+  picker().querySelector('summary').click();
   assert.equal(a.state.selectedProjectByDate[prior],'later');
   assert.deepEqual(taskIds(prior),['task_later']);
 

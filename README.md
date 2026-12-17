@@ -111,7 +111,7 @@ El duplicador de bienvenida se entrega el día 1 para nuevas semanas. Las semana
 
 ## Proyectos en las tareas del día
 
-En **Hoy → Proyectos del día**, marca uno, varios o pulsa **Seleccionar todos** para incorporar las tareas de tus proyectos activos, incluidos los vencidos que todavía no completaste. Puedes desmarcar cada proyecto de forma independiente sin eliminarlo ni perder sus tareas o progreso. Si una tarea de ese proyecto está en ejecución, primero debes pausarla o completarla. La selección se guarda por fecha y también se puede editar en Calendario (hoy o días pasados); las selecciones antiguas de un solo proyecto siguen siendo válidas.
+En **Hoy → Proyectos del día**, abre la barra desplegable (cerrada por defecto, con el contador de seleccionados) y marca uno, varios o pulsa **Seleccionar todos** para incorporar las tareas de tus proyectos activos, incluidos los vencidos que todavía no completaste. Puedes desmarcar cada proyecto de forma independiente sin eliminarlo ni perder sus tareas o progreso. Si una tarea de ese proyecto está en ejecución, primero debes pausarla o completarla. La selección se guarda por fecha y también se puede editar en Calendario (hoy o días pasados); las selecciones antiguas de un solo proyecto siguen siendo válidas.
 
 ## Modo de seguimiento diario
 

@@ -654,7 +654,7 @@ test('postponing study evidence is free, while explicitly declining charges five
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),3);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
 }));
 
-test('mobile project checkboxes and select all work across reload and Calendar',async()=>withPage(async page=>{
+test('mobile project dropdown keeps multiple selections, collapses and works across reload and Calendar',async()=>withPage(async page=>{
   const ds=await page.evaluate(async()=>{
     const today=appTest.todayStr();
     const projects=['a','b','c'].map((id,i)=>({id,text:'Proyecto '+id,deadline:appTest.addDays(today,i-1),createdAt:today,status:'active',tasks:[{id:'task_'+id,text:'Ejecutar '+id,done:false}]}));
@@ -663,17 +663,32 @@ test('mobile project checkboxes and select all work across reload and Calendar',
   });
   const choice=id=>page.locator('[data-action="select-project"][data-id="'+id+'"]');
   const play=id=>page.locator('[data-action="play-task"][data-id="task_'+id+'"]');
+  const picker=page.locator('details.project-selector');
+  const summary=picker.locator('summary');
+  assert.equal(await picker.getAttribute('open'),null);
+  assert.equal(await choice('b').isVisible(),false);
+  assert.equal(await page.getByRole('button',{name:'Seleccionar todos'}).count(),0);
+  assert.match(await summary.innerText(),/1\/3 seleccionados/);
+  await summary.click();
+  assert.equal(await choice('b').isVisible(),true);
   assert.equal(await choice('b').isChecked(),true);
   assert.equal(await choice('c').isChecked(),false);
   assert.equal(await play('b').count(),1);
   await choice('c').check();
+  assert.notEqual(await picker.getAttribute('open'),null);
+  assert.match(await summary.innerText(),/2\/3 seleccionados/);
   assert.equal(await play('b').count(),1);
   assert.equal(await play('c').count(),1);
   await page.getByRole('button',{name:'Seleccionar todos'}).click();
   assert.equal(await play('a').count(),1);
   assert.equal(await page.locator('.project-choice input:checked').count(),3);
   assert.equal(await page.getByRole('button',{name:'Seleccionar todos'}).isDisabled(),true);
+  await summary.click();
+  assert.equal(await choice('a').isVisible(),false);
+  assert.equal(await play('a').isVisible(),true);
   await page.locator('[data-action="toggle-task"][data-id="task_b"]').click();
+  assert.equal(await picker.getAttribute('open'),null);
+  await summary.click();
   assert.equal(await page.evaluate(()=>appTest.state.projects.find(p=>p.id==='b').tasks[0].done),true);
   await choice('b').uncheck();
   assert.equal(await page.getByText('Ejecutar b',{exact:true}).count(),0);
@@ -681,15 +696,22 @@ test('mobile project checkboxes and select all work across reload and Calendar',
   assert.equal(await play('c').count(),1);
   await page.evaluate(()=>appTest.persist());
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  assert.equal(await picker.getAttribute('open'),null);
+  assert.match(await summary.innerText(),/2\/3 seleccionados/);
+  assert.equal(await choice('a').isVisible(),false);
   assert.equal(await choice('a').isChecked(),true);
   assert.equal(await choice('b').isChecked(),false);
   assert.equal(await choice('c').isChecked(),true);
   await page.locator('.nav-btn[data-tab="calendario"]').click();
   await page.locator('[data-action="cal-select"][data-date="'+ds+'"]').click();
+  assert.equal(await picker.getAttribute('open'),null);
+  await summary.click();
   assert.equal(await choice('a').isChecked(),true);
   await choice('b').check();
   assert.equal(await page.locator('[data-action="toggle-task"][data-id="task_b"][aria-pressed="true"]').count(),1);
   await page.locator('.nav-btn[data-tab="hoy"]').click();
+  assert.equal(await picker.getAttribute('open'),null);
+  assert.match(await summary.innerText(),/3\/3 seleccionados/);
   assert.equal(await page.locator('.project-choice input:checked').count(),3);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
