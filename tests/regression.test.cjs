@@ -715,3 +715,28 @@ test('mobile project dropdown keeps multiple selections, collapses and works acr
   assert.equal(await page.locator('.project-choice input:checked').count(),3);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
+
+test('mobile emergency button validates evidence, stays off after reload and allows deliberate reactivation',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{const now=Date.now();await appTest.seed({tracking:{status:'thinking',startTime:now-60000,sessionEndsAt:now+3600000},coins:{balance:6}});appTest.state.tracking.autoStartEnabled=true;await appTest.persist();});
+  await page.locator('#emergencyButton').click();
+  await page.locator('#emergencyReason').fill('Muy corto');
+  await page.locator('#emergencyConfirm').click();
+  await page.waitForFunction(()=>document.getElementById('emergencyError').textContent.includes('5 palabras'));
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');
+  await page.locator('#emergencyReason').fill('Tengo una emergencia familiar que atender');
+  await page.locator('#emergencyConfirm').click();
+  await page.waitForFunction(()=>document.getElementById('emergencyButton').getAttribute('aria-pressed')==='true'&&!document.getElementById('emergencyModal').classList.contains('open'));
+  assert.match(await page.locator('#emergencyStatus').innerText(),/bloqueado/);
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'inactive');
+  await page.reload();await page.waitForFunction(()=>window.appTest);await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  assert.equal(await page.locator('#emergencyButton').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('[data-action="toggle-auto-start"]').isDisabled(),true);
+  await page.locator('#emergencyButton').click();
+  assert.match(await page.locator('#emergencyLastEvidence').innerText(),/emergencia familiar/);
+  await page.locator('#emergencyConfirm').click();
+  await page.waitForFunction(()=>document.getElementById('emergencyButton').getAttribute('aria-pressed')==='false');
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.autoStartEnabled),true);
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'inactive');
+  assert.ok(await page.locator('[data-action="toggle-master"]').isEnabled());
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+}));

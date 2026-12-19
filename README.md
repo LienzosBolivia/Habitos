@@ -19,6 +19,14 @@ Aplicación en español para hábitos, rutinas, tareas, proyectos, sesiones de e
 
 La **IA** presenta una propuesta editable: permite elegir tareas, modificar subtareas, descartar el plan y evitar nombres duplicados antes de guardar. Los servicios externos requieren sus conexiones y permisos habituales.
 
+## Apagado de emergencia
+
+El botón rojo **Apagado de emergencia** de la cabecera exige una evidencia escrita de al menos cinco palabras. Al confirmar, conserva el tiempo trabajado hasta ese instante y termina la sesión actual sin completar tareas, gastar monedas ni desactivar permanentemente el encendido automático. Detiene la locomotora, el descanso y el seguimiento automático. Una Piedra del Estudio en curso se conserva como interrumpida, sin premio ni penalización por el estudio incompleto. Los compromisos cuya hora cae dentro del apagado no generan una nueva penalización de seguimiento.
+
+El modo queda guardado en la bitácora y continúa al recargar. Desde el mismo botón se puede consultar el historial de evidencias, con fechas de apagado y reactivación. **Reactivar sistema** devuelve los controles normales sin recuperar la sesión anterior ni disparar el inicio automático de ese mismo día. La configuración anterior del inicio automático se conserva para las próximas jornadas.
+
+Durante la emergencia no se programan nuevos avisos. Calendar retira los avisos futuros administrados por la bitácora cuando hay conexión y autorización; los temporizadores ya enviados al puente Android son externos al navegador y deben cancelarse mediante los controles individuales de Temporizadores. La página no puede apagar alarmas del teléfono de forma independiente. El registro viaja con los respaldos normales; otras pestañas o dispositivos deben abrir la versión guardada para respetar el mismo estado.
+
 ## Desarrollo y pruebas
 
 El código de la aplicación permanece en `index.html`; no requiere compilación ni dependencias para utilizarla. Las dependencias siguientes son solo para pruebas (Node.js 24):

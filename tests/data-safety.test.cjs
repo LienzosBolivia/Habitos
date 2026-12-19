@@ -41,6 +41,7 @@ function openApp(){
       generateAIPlan,todayStr,addDays,render,renderEstadisticas,resetAll,showRecoveryPoints,
       WELCOME_PACKS,welcomeAvailability,claimWelcomePack,renderWelcomeRewards,
       creditCompletionCoins,creditTaskCoins,completionTask,autoMarkSubtaskDone,
+      activateEmergency,resumeEmergency,emergencyActive,emergencyWordCount,
       tickCoins,updateLiveTimers,flushTime,getThinkingLiveSeconds,getTaskLiveSeconds,renderMasterSwitch,useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,buyShopItem,
       setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
       setWelcomeDay(fn){welcomeDay=fn;},setWelcomeCommit(fn){commitWelcomeGrant=fn;},
@@ -1243,4 +1244,77 @@ test('daily project selection adds all active projects independently, preserving
   assert.equal(await a.importMasterBackup(new w.File([JSON.stringify(backup)],'projects.json')),true);
   assert.deepEqual(taskIds(ds),['task_late','task_near']);
   assert.deepEqual(taskIds(prior),['task_later']);
+}));
+
+test('emergency stop needs five words, preserves work and evidence, survives reload and blocks automation',()=>fixture(async({w,a})=>{
+  let now=Date.now(),ds=a.todayStr();
+  await a.seed({oneoff:[{id:'emergency_task',text:'Trabajo pendiente',date:ds}],coins:{balance:12},tracking:{status:'task',taskId:'emergency_task',taskDs:ds,startTime:now-120000,sessionEndsAt:now+3600000}});
+  a.setNow(()=>now);a.state.tracking.autoStartEnabled=true;
+  assert.equal(await a.activateEmergency('No basta'),false);assert.equal(a.state.tracking.status,'task');
+  assert.equal(await a.activateEmergency('Necesito atender una emergencia familiar urgente'),true);
+  assert.equal(a.emergencyActive(),true);assert.equal(a.state.tracking.status,'inactive');assert.equal(a.state.tracking.sessionEndsAt,null);
+  assert.equal(a.state.tracking.autoStartEnabled,true);assert.equal(a.state.tracking.needsAudit,undefined);
+  assert.equal(a.state.timeLog[ds].tasks.emergency_task,120);assert.equal(a.state.coins.balance,12);
+  assert.equal(a.state.log[ds]?.emergency_task,undefined);assert.equal(a.state.oneoff.length,1);
+  assert.equal(a.nativeTimerDesired().length,0);assert.equal(Object.keys(a.calendarDesired()).length,0);
+  now+=36000000;a.updateLiveTimers();a.playTask(ds,'emergency_task',null,60);a.pauseTask();a.useCoin();
+  assert.equal(a.state.tracking.status,'inactive');assert.equal(a.state.timeLog[ds].tasks.emergency_task,120);
+  assert.equal(await a.activateEmergency('Otra razón de emergencia que no duplica'),false);
+  const stored=JSON.parse(await a.storageGet('bitacora-app-data'));
+  assert.equal(stored.emergencyStops[0].reason,'Necesito atender una emergencia familiar urgente');
+  const backup=await a.buildMasterBackupJSON();a.validateBackup(backup);
+  assert.throws(()=>a.validateBackup({...backup,state:{...backup.state,emergencyStops:[{startedAt:now,reason:'corto',resumedAt:null}]}}),/emergencia/i);
+  a.init();await wait();assert.equal(a.emergencyActive(),true);a.updateLiveTimers();assert.equal(a.state.tracking.status,'inactive');
+  assert.equal(await a.resumeEmergency(),true);assert.equal(a.emergencyActive(),false);assert.equal(a.state.tracking.autoStartEnabled,true);
+  assert.equal(a.state.tracking.status,'inactive');assert.equal(a.state.emergencyStops[0].resumedAt,now);
+  assert.equal(w.document.querySelector('#emergencyButton').getAttribute('aria-pressed'),'false');
+  assert.ok(w.document.querySelector('[data-action="toggle-master"]'));
+}));
+
+test('emergency stop invalidates a pending Android request and cannot be reversed by a late acknowledgement',()=>fixture(async({w,a})=>{
+  const now=Date.now(),ds=a.todayStr();
+  await a.seed({coins:{balance:10},tracking:{status:'thinking',startTime:now-1000,sessionEndsAt:now+3600000}});
+  a.setNow(()=>now);w.localStorage.setItem('bitacora_alarm_device','android');
+  assert.equal(a.beginNativeRequest({kind:'coin'},180,'Descanso'),true);
+  const request=a.nativeRequest;assert.ok(request);assert.equal(a.nativeWaiting(),true);
+  assert.equal(await a.activateEmergency('Debo atender una situación de emergencia'),true);
+  assert.equal(a.nativeWaiting(),false);assert.equal(a.nativeRequest,null);
+  assert.equal(await a.receiveNativeAck(request.nonce,now,now+180000),false);
+  assert.equal(a.state.coins.balance,10);assert.equal(a.state.tracking.status,'inactive');
+  assert.equal(a.state.nativePendingNonce,undefined);assert.equal(w.localStorage.getItem('bitacora_native_pending_v2'),null);
+}));
+
+test('emergency during study preserves its receipt without awarding unworked time or charging a penalty',()=>fixture(async({a})=>{
+  let now=Date.now();
+  await a.seed({coins:{balance:8,breakUntil:now+1200000,breakLabel:'Estudio'},tracking:{status:'thinking',startTime:null,sessionEndsAt:now+7200000},studySessions:[{id:'emstudy',topic:'Lectura',startedAt:now-600000,endsAt:now+1200000,status:'active',penalty:5}]});
+  a.setNow(()=>now);
+  assert.equal(await a.activateEmergency('Debo salir para una emergencia familiar'),true);
+  assert.equal(a.state.studySessions[0].status,'interrupted');assert.equal(a.state.coins.breakUntil,0);
+  now+=2000000;a.settleStudies();assert.equal(a.state.studySessions[0].interruptedAt,now-2000000);assert.equal(a.state.coins.balance,8);
+  assert.equal(a.state.oneoff.length,0);a.validateBackup(await a.buildMasterBackupJSON());
+}));
+
+test('emergency modal validates and stores evidence through the actual controls, then exposes reactivation',()=>fixture(async({w,a})=>{
+  const now=a.nowMs();await a.seed({tracking:{status:'thinking',startTime:now-10000,sessionEndsAt:now+3600000}});
+  const d=w.document,form=d.getElementById('emergencyForm');
+  d.getElementById('emergencyButton').click();assert.ok(d.getElementById('emergencyModal').classList.contains('open'));
+  d.getElementById('emergencyReason').value='Muy corto';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  assert.match(d.getElementById('emergencyError').textContent,/5 palabras/);assert.equal(a.emergencyActive(),false);
+  d.getElementById('emergencyReason').value='Necesito atender una emergencia en casa';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  while(d.getElementById('emergencyConfirm').disabled)await wait();
+  assert.equal(a.emergencyActive(),true);assert.equal(d.querySelector('[data-action="toggle-auto-start"]').disabled,true);
+  d.getElementById('emergencyButton').click();assert.match(d.getElementById('emergencyLastEvidence').textContent,/emergencia en casa/);
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));while(d.getElementById('emergencyConfirm').disabled)await wait();
+  assert.equal(a.emergencyActive(),false);assert.equal(d.querySelector('[data-action="toggle-master"]').disabled,false);
+}));
+
+test('follow deadlines during emergency stay pending without execution or a new penalty',()=>fixture(async({a})=>{
+  const {ds,clock,key,day}=await followFixture(a);
+  a.saveFollowPlan(key,'11:00','20');assert.equal(await a.activateEmergency('Necesito atender una emergencia familiar ahora'),true);
+  clock.now=a.followTimeAt(ds,'11:01');a.followTick();
+  assert.equal(day.entries[key].startedAt,null);assert.equal(a.state.tracking.status,'inactive');
+  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');assert.equal(a.settleFollowDays(),false);
+  assert.equal(await a.resumeEmergency(),true);a.settleFollowDays();
+  assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
+  assert.equal(day.entries[key].time,'11:00');
 }));
