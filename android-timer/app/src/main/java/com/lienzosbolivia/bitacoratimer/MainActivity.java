@@ -18,7 +18,7 @@ public final class MainActivity extends Activity {
     private void load(Intent i){
         NativeAlarms.maintainHistory(this);
         handled=false;askedExact=false;askedNotifications=false;id=null;seconds=-1;
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(28,48,28,28);message=new TextView(this);message.setTextSize(18);box.addView(message);setContentView(box);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(28,48,28,28);message=new TextView(this);message.setTextSize(18);box.addView(message);ScrollView scroll=new ScrollView(this);scroll.addView(box);setContentView(scroll);
         Uri u=i.getData();
         try{if(u!=null&&"bitacora-alarm".equals(u.getScheme())&&"timer".equals(u.getHost())){id=u.getQueryParameter("id");label=u.getQueryParameter("label");String s=u.getQueryParameter("seconds");seconds=s==null?-1:Integer.parseInt(s);}}catch(RuntimeException ignored){}
         if(label==null||label.trim().isEmpty())label="Temporizador";if(label.length()>120)label=label.substring(0,120);

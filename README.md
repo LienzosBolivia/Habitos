@@ -13,7 +13,7 @@ Aplicación en español para hábitos, rutinas, tareas, proyectos, sesiones de e
 
 ## Pantallas y planificación
 
-**Hoy** muestra primero la locomotora y la sesión de enfoque; después, las tareas y las herramientas de clases. Conserva el tren, las monedas, la ruleta y los controles de sesión.
+**Hoy** muestra primero la locomotora y la sesión de enfoque; después, las tareas del día. Conserva el tren, las monedas, la ruleta y los controles de sesión.
 
 **Estadísticas** incluye períodos de 7, 30 y 90 días, comparación con el período anterior, tiempo ejecutando tareas, días con actividad, tareas completadas y progreso de proyectos. El tiempo de subtareas ya está incluido en su tarea; no se suma dos veces. Las rutinas nuevas guardan su fecha de creación; las antiguas mantienen el historial disponible.
 
@@ -21,11 +21,17 @@ La **IA** presenta una propuesta editable: permite elegir tareas, modificar subt
 
 ## Apagado de emergencia
 
-El botón rojo **Apagado de emergencia** de la cabecera exige una evidencia escrita de al menos cinco palabras. Al confirmar, conserva el tiempo trabajado hasta ese instante y termina la sesión actual sin completar tareas, gastar monedas ni desactivar permanentemente el encendido automático. Detiene la locomotora, el descanso y el seguimiento automático. Una Piedra del Estudio en curso se conserva como interrumpida, sin premio ni penalización por el estudio incompleto. Los compromisos cuya hora cae dentro del apagado no generan una nueva penalización de seguimiento.
+El botón rojo **Apagado de emergencia** de la cabecera inicia un protocolo de tres pasos pensado para frenar los apagados por impulso sin bloquear nunca una emergencia real:
 
-El modo queda guardado en la bitácora y continúa al recargar. Desde el mismo botón se puede consultar el historial de evidencias, con fechas de apagado y reactivación. **Reactivar sistema** devuelve los controles normales sin recuperar la sesión anterior ni disparar el inicio automático de ese mismo día. La configuración anterior del inicio automático se conserva para las próximas jornadas.
+1. **Baño de agua fría automático (10 minutos)**: el sistema guarda el tiempo real trabajado hasta ese instante y ejecuta automáticamente la tarea «🚿 Baño de agua fría» con cronómetro, límite de 10 minutos registrado en la bitácora y barra de progreso. En cualquier momento se puede cancelar el apagado y volver al sistema (o minimizar la ventana mientras corre el cronómetro; al llegar a 00:00 se abre automáticamente el contrato).
+2. **Contrato de validación firmado**: al completar los 10 minutos se abre el contrato que exige marcar la casilla garantizando haber cumplido el baño de agua fría, escribir una firma personal (mínimo 3 caracteres) y detallar el motivo real de la emergencia (mínimo 5 palabras) para desbloquear la decisión.
+3. **Desbloqueo — Pausa de claridad psicológica**: recién después de completar los 10 minutos y firmar el contrato se desbloquea la pregunta final, citando el motivo escrito y planteando preguntas retóricas para decidir entre **No apagar — Mantener el sistema activo** (opción destacada) o **Sí, apagar el sistema ahora**. En ambos casos la evidencia firmada del baño frío se guarda en la galería local (sin otorgar monedas extra).
 
-Durante la emergencia no se programan nuevos avisos. Calendar retira los avisos futuros administrados por la bitácora cuando hay conexión y autorización; los temporizadores ya enviados al puente Android son externos al navegador y deben cancelarse mediante los controles individuales de Temporizadores. La página no puede apagar alarmas del teléfono de forma independiente. El registro viaja con los respaldos normales; otras pestañas o dispositivos deben abrir la versión guardada para respetar el mismo estado.
+Al confirmar el apagado real, conserva el tiempo trabajado hasta ese instante y termina la sesión actual sin completar tareas pendientes, gastar monedas ni desactivar permanentemente el encendido automático. Detiene la locomotora, el descanso y el seguimiento automático. Una Piedra del Estudio en curso se conserva como interrumpida, sin premio ni penalización por el estudio incompleto. Los compromisos cuya hora cae dentro del apagado no generan una nueva penalización de seguimiento.
+
+El modo queda guardado en la bitácora y continúa al recargar. Desde el mismo botón se puede consultar el historial de evidencias, con fechas de apagado, reactivación y firma del contrato. **Reactivar sistema** devuelve los controles normales sin recuperar la sesión anterior ni disparar el inicio automático de ese mismo día. La configuración anterior del inicio automático se conserva para las próximas jornadas.
+
+Durante la emergencia no se programan nuevos avisos. Calendar retira los avisos futuros administrados por la bitácora cuando hay conexión y autorización; los temporizadores ya enviados al puente Android son externos al navegador y deben cancelarse mediante los controles individuales de Temporizadores. La página no puede apagar alarmas del teléfono de forma independiente. El registro y el estado del protocolo viajan con los respaldos normales; otras pestañas o dispositivos deben abrir la versión guardada para respetar el mismo estado.
 
 ## Desarrollo y pruebas
 

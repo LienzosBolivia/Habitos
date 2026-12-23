@@ -14,7 +14,6 @@
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', function(){
       navigator.serviceWorker.register('sw.js')
-        .then(function(reg){ console.log('Service Worker registrado', reg); })
         .catch(function(err){ console.error('Error al registrar el Service Worker', err); });
     });
   }
@@ -78,13 +77,13 @@
   /* ---------- Barra de monedas ---------- */
   .coin-bar{
     position:sticky; top:0; z-index:50;
-    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;
     padding:8px 14px; padding-top:calc(8px + env(safe-area-inset-top, 0px));
     background:var(--ink-900); border-bottom:1px solid var(--ink-700);
     font-family:var(--font-mono); font-size:12px; color:var(--brass-300);
   }
   .coin-bar .cb-count b{font-size:15px;}
-  .coin-bar .cb-status{flex:1; text-align:center; font-size:11px; color:var(--text-muted);}
+  .coin-bar .cb-status{flex:1; min-width:110px; text-align:center; font-size:11px; color:var(--text-muted);}
   .coin-bar .cb-btn{
     padding:6px 12px; border-radius:8px; font-size:11.5px; font-weight:600; cursor:pointer;
     border:1px solid var(--brass-600); background:var(--brass-500); color:#1a1a1a;
@@ -914,7 +913,7 @@
   }
   .bottom-nav-inner{display:flex; justify-content:space-around; width:100%; max-width:680px; padding:6px 6px;}
   .nav-btn{
-    flex:1;
+    flex:1; min-width:0;
     display:flex; flex-direction:column; align-items:center; gap:3px;
     background:none; border:none;
     color:var(--text-faint);
@@ -1269,7 +1268,36 @@
   #emergencyModal .modal-actions{flex-wrap:wrap;}
   #emergencyError{color:#ef8b89;font-size:13px;margin:4px 0;}
   #emergencyLastEvidence{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:var(--text-muted);margin:10px 0;}
-  body.emergency-active [data-action="play-task"],body.emergency-active [data-action="toggle-master"],body.emergency-active [data-action="toggle-auto-start"]{opacity:.5;cursor:not-allowed;}
+  body.emergency-active [data-action="play-task"],body.emergency-active [data-action="play-subtask"],body.emergency-active [data-action="toggle-master"],body.emergency-active [data-action="toggle-auto-start"]{opacity:.5;cursor:not-allowed;}
+  .emergency-stepper{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;margin-bottom:10px;border-radius:999px;border:1px solid var(--brass-600);background:rgba(201,151,74,.12);color:var(--brass-300);font-family:var(--font-mono);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;}
+  .emergency-cold-card{margin:12px 0;padding:14px;border-radius:10px;border:1px solid #4d8aa3;background:linear-gradient(135deg,rgba(20,54,70,.72),rgba(10,27,39,.92));text-align:center;}
+  .emergency-cold-title{font-size:13px;font-weight:600;color:#b8e7f8;margin-bottom:6px;}
+  #emergencyColdTimer{font-family:var(--font-mono);font-size:32px;font-weight:700;color:#e6f7ff;letter-spacing:.06em;margin:4px 0 10px;}
+  .emergency-progress-track{width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin:0 0 10px;}
+  #emergencyColdBar{height:100%;width:0%;background:linear-gradient(90deg,#52b4d9,#9ae3f5);transition:width .35s ease;}
+  .emergency-cold-note{font-size:12px;color:var(--text-muted);line-height:1.45;margin:0;}
+  .emergency-contract-box{margin:12px 0;padding:14px;border-radius:10px;border:1px solid var(--brass-600);background:rgba(201,151,74,.06);}
+  .emergency-contract-box h4{margin:0 0 8px;font-size:13.5px;color:var(--brass-300);}
+  .emergency-contract-clause{margin:0 0 12px;font-size:12.5px;line-height:1.5;color:var(--text-primary,#f3efe6);}
+  .emergency-check-label{display:flex;align-items:flex-start;gap:10px;margin:0 0 12px;font-size:12.5px;line-height:1.4;cursor:pointer;min-height:44px;padding:6px 8px;border-radius:8px;border:1px solid var(--ink-700);background:rgba(0,0,0,.18);}
+  .emergency-check-label input[type="checkbox"]{margin-top:2px;width:18px;height:18px;flex:none;accent-color:var(--brass-400,#c9974a);}
+  #emergencySignature{width:100%;box-sizing:border-box;margin-top:6px;padding:10px 12px;border-radius:8px;border:1px solid var(--ink-700);background:rgba(0,0,0,.28);color:inherit;font:inherit;font-size:14px;}
+  .emergency-sig-preview{margin-top:8px;padding:8px 10px;border-left:2px solid var(--brass-400,#c9974a);background:rgba(0,0,0,.2);font-family:var(--font-display);font-style:italic;font-size:14px;color:var(--brass-300);overflow-wrap:anywhere;}
+  #emergencyReasonFields{margin-top:12px;}
+  #emergencyReasonFields label{display:block;font-size:12.5px;line-height:1.4;margin-bottom:4px;}
+  .emergency-reflection-box{margin:12px 0;padding:14px;border-radius:10px;border:1px solid var(--brass-600);background:linear-gradient(160deg,rgba(201,151,74,.1),rgba(10,27,39,.9));}
+  .emergency-reflection-badge{font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--brass-300);margin-bottom:8px;}
+  #emergencyReflectionSummary{font-size:12px;color:var(--text-muted);margin:0 0 8px;overflow-wrap:anywhere;}
+  #emergencyReflectionQuote{margin:0 0 12px;padding:8px 10px;border-left:3px solid #ef8b89;background:rgba(0,0,0,.24);font-size:12.5px;font-style:italic;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;}
+  .emergency-questions{margin:0;padding-left:18px;font-size:13px;line-height:1.5;}
+  .emergency-questions li{margin-bottom:8px;}
+  .emergency-questions li:last-child{margin-bottom:0;}
+  .emergency-keep-btn{width:100%;min-height:46px;font-size:14px;font-weight:700;margin-top:10px;}
+  .emergency-final-btn{margin-top:8px;width:100%;background:transparent;border:1px solid rgba(239,139,137,.55);color:#ef8b89;font-size:12.5px;font-weight:600;}
+  .emergency-final-btn[data-mode="reactivate"]{width:auto;margin-top:10px;background:#6b2528;border-color:#ef8b89;color:#fff;font-size:13px;font-weight:700;}
+  #emergencyStepTask[hidden],#emergencyStepContract[hidden],#emergencyStepReflection[hidden],#emergencyStepper[hidden],#emergencySignaturePreview[hidden],#emergencyReactivateActions[hidden],#emergencyConfirm[hidden],#emergencyCancel[hidden]{display:none;}
+  .emergency-step-actions{display:flex;flex-direction:column;gap:8px;margin-top:14px;}
+  .emergency-step-actions button{width:100%;min-height:44px;margin-top:0;}
   .modal-box{
     background:var(--ink-850);
     border:1px solid var(--ink-700);
@@ -1486,23 +1514,6 @@
     font-size: 11px;
     color: var(--ink-900);
   }
-  .btn-add-proj-subtask-inline {
-    background: none;
-    border: none;
-    color: var(--brass-300);
-    font-size: 11.5px;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    padding: 0;
-    font-weight: 600;
-    opacity: 0.8;
-    margin-top: 6px;
-  }
-  .btn-add-proj-subtask-inline:hover {
-    opacity: 1;
-    text-decoration: underline;
-  }
   .project-progress-bar-mini {
     width: 100%;
     height: 6px;
@@ -1539,7 +1550,6 @@
   .ai-preview-card label, .ai-preview-card p { font-size:13px; line-height:1.5; }
   .ai-preview-actions { display:flex; flex-wrap:wrap; gap:10px; }
   #xpBadge {font:11px var(--font-mono);color:var(--parchment);padding:4px 7px;border:1px solid var(--ink-700);border-radius:6px;white-space:nowrap;}
-  .coin-bar{flex-wrap:wrap;} .coin-bar .cb-status{min-width:110px;}
   .rpg-overlay{position:fixed;inset:0;z-index:900;background:#000d;display:flex;align-items:center;justify-content:center;padding:12px;}
   .rpg-card{background:var(--ink-900);border:1px solid var(--brass-600);border-radius:16px;padding:18px;width:100%;max-width:440px;max-height:90dvh;overflow:auto;}
   .rpg-card h2{font-size:20px;color:var(--brass-300);} .rpg-card p{font-size:12px;line-height:1.6;color:var(--text-muted);}
@@ -1558,7 +1568,7 @@
   .welcome-pack button{margin-top:auto;font-size:12px;padding:10px;width:100%;min-height:42px;}
   .welcome-pack.is-ready{border-color:var(--brass-500);box-shadow:0 0 20px #c9974a18;} .welcome-pack.is-claimed{border-color:var(--done);}
   .welcome-pack.is-locked .welcome-chest{filter:grayscale(1);opacity:.6;} .welcome-pack:last-child{grid-column:1/-1;}
-  .nav-btn{min-width:0;} @media(max-width:340px){.welcome-grid{grid-template-columns:1fr;}.nav-btn{font-size:8px;}}
+  @media(max-width:340px){.welcome-grid{grid-template-columns:1fr;}.nav-btn{font-size:8px;}}
   .coin-bar .gift-btn{position:relative;min-width:42px;min-height:36px;padding:5px 9px;background:var(--ink-800-solid);border-color:var(--ink-650);font-size:19px;line-height:1;}
   .gift-btn.has-gift,.gift-btn.is-active{border-color:var(--brass-500);box-shadow:0 0 12px #c9974a20;}
   #welcomeGiftDot{position:absolute;right:3px;top:2px;font-size:9px;}
@@ -1628,6 +1638,7 @@
   .follow-picker{margin:14px 0;}.follow-picker label{display:block;margin:10px 0;font-size:13px;overflow-wrap:anywhere;}
   #followPlanModal label{display:block;margin:14px 0;font-size:13px;}
 .calendar-alarm-bar{margin:8px auto;padding:10px 14px;max-width:760px;border:1px solid var(--ink-700);border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);background:var(--ink-850)}
+.calendar-alarm-bar.is-connected{padding:6px 12px;font-size:11px;background:transparent;border-color:rgba(128,128,128,.22)}
 .calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
 .native-timer-panel{margin:10px auto;padding:14px;max-width:760px;border:1px solid var(--brass-600);border-radius:10px;background:var(--ink-850);font-size:12px}.native-timer-panel[hidden]{display:none}.native-timer-panel p{margin:8px 0;line-height:1.5}.native-timer-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.native-timer-row span{flex:1;min-width:160px}.native-timer-row a{font-size:12px;text-decoration:none;padding:8px}.native-timer-row button{font-size:12px}
 .alarm-settings summary,.follow-rules summary{cursor:pointer;color:var(--text-muted);font-size:12px}.alarm-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alarm-controls .btn-secondary{font-size:12px;padding:8px;text-decoration:none}.follow-rules{margin:8px 0}
@@ -1664,17 +1675,66 @@
 
 <!-- Excepción de emergencia: nunca se usa para el apagado ordinario. -->
 <div id="emergencyModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="emergencyTitle">
-  <form class="modal-box" id="emergencyForm">
+  <form class="modal-box" id="emergencyForm" novalidate>
+    <div id="emergencyStepper" class="emergency-stepper" hidden></div>
     <h3 id="emergencyTitle">Apagado de emergencia</h3>
     <p class="modal-hint" id="emergencyHint">Detiene la sesión y el encendido automático. No borra tareas ni registros.</p>
-    <div id="emergencyReasonFields">
-      <label for="emergencyReason">Evidencia: explica qué emergencia requiere apagar el sistema (mínimo 5 palabras).</label>
-      <textarea class="modal-textarea" id="emergencyReason" rows="4" maxlength="1500" placeholder="Explica el motivo de la emergencia…" required></textarea>
+
+    <div id="emergencyStepTask" hidden>
+      <div class="emergency-cold-card">
+        <div class="emergency-cold-title">▶ Tarea automática en ejecución: 🚿 Baño de agua fría</div>
+        <div id="emergencyColdTimer">10:00</div>
+        <div class="emergency-progress-track" role="progressbar" aria-label="Progreso del baño de agua fría" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="emergencyColdProgress">
+          <div id="emergencyColdBar"></div>
+        </div>
+        <p class="emergency-cold-note">Para desbloquear el apagado de emergencia, el sistema ejecutó automáticamente la tarea «Baño de agua fría» (10 minutos). Al llegar a 00:00 se abrirá el contrato de validación.</p>
+      </div>
+      <div class="emergency-step-actions">
+        <button type="button" class="primary" id="emergencyAbortTask">Cancelar apagado y seguir activo</button>
+        <button type="button" class="btn-secondary" id="emergencyHideTask">Ocultar ventana (seguir cronómetro de 10 min)</button>
+      </div>
     </div>
+
+    <div id="emergencyStepContract" hidden>
+      <div class="emergency-contract-box">
+        <h4>📜 Contrato de cumplimiento — Baño de agua fría</h4>
+        <p class="emergency-contract-clause">Declaro bajo mi palabra que acabo de ejecutar y completar íntegramente la tarea «Baño de agua fría» sin atajos ni engaños. Asumo esta firma como evidencia personal antes de solicitar un apagado de emergencia.</p>
+        <label class="emergency-check-label" for="emergencyContractCheck">
+          <input type="checkbox" id="emergencyContractCheck" />
+          <span>Garantizo bajo mi firma que acabo de cumplir con el baño de agua fría.</span>
+        </label>
+        <label for="emergencySignature">Firma personal (escribe tu nombre completo):</label>
+        <input type="text" id="emergencySignature" maxlength="120" autocomplete="off" placeholder="Escribe tu nombre y apellido para firmar…" />
+        <div id="emergencySignaturePreview" class="emergency-sig-preview" hidden></div>
+      </div>
+      <div id="emergencyReasonFields">
+        <label for="emergencyReason">Evidencia: explica qué emergencia requiere apagar el sistema (mínimo 5 palabras).</label>
+        <textarea class="modal-textarea" id="emergencyReason" rows="3" maxlength="1500" placeholder="Explica el motivo real de la emergencia…"></textarea>
+      </div>
+      <div class="emergency-step-actions">
+        <button type="button" class="primary" id="emergencyAbortContract">Volver al sistema (no apagar)</button>
+        <button type="button" class="emergency-btn" id="emergencySignContract">Firmar contrato y desbloquear decisión →</button>
+      </div>
+    </div>
+
+    <div id="emergencyStepReflection" hidden>
+      <div class="emergency-reflection-box">
+        <div class="emergency-reflection-badge">🔓 APAGADO DESBLOQUEADO · PAUSA DE CLARIDAD</div>
+        <p id="emergencyReflectionSummary"></p>
+        <blockquote id="emergencyReflectionQuote"></blockquote>
+        <ol class="emergency-questions">
+          <li>Acabas de atravesar un baño de agua fría y firmaste tu palabra: tu sistema nervioso ya se reinició y el impulso inicial ya pasó.</li>
+          <li>Si acabas de superar lo más incómodo —el agua fría—, ¿de verdad necesitas apagar ahora el sistema que diseñaste para proteger tu tiempo?</li>
+          <li>Dentro de dos horas, ¿sentirás orgullo por haber sostenido el sistema o arrepentimiento por haberlo apagado después de hacer lo más difícil?</li>
+        </ol>
+      </div>
+      <button type="button" class="primary emergency-keep-btn" id="emergencyKeepActive">💪 No apagar — Mantener el sistema activo</button>
+    </div>
+
     <p id="emergencyError" role="alert"></p>
     <details id="emergencyHistory" hidden><summary>Historial de evidencias</summary><div id="emergencyLastEvidence"></div></details>
-    <div class="modal-actions">
-      <button type="submit" class="emergency-btn" id="emergencyConfirm">Guardar evidencia y apagar</button>
+    <div class="modal-actions" id="emergencyReactivateActions">
+      <button type="submit" class="emergency-btn emergency-final-btn" id="emergencyConfirm" data-mode="shutdown">🔓 Sí, apagar el sistema ahora</button>
       <button type="button" class="btn-secondary" id="emergencyCancel">Cancelar</button>
     </div>
   </form>
@@ -1699,15 +1759,10 @@
   </div>
 </div>
 
-<!-- ===== Modal: Ver evidencia (solo lectura) ===== -->
-    </div>
-  </div>
-</div>
-
 <div id="projectNoteModal" class="modal-overlay" role="dialog" aria-modal="true">
   <div class="modal-box project-plan-modal">
     <h3 style="font-size:17px; color:var(--brass-300); margin-bottom:6px;">📝 Planificar Proyecto</h3>
-    <p class="modal-hint">Organiza las tareas de tu proyecto. Estas aparecerán como subtareas cuando ejecutes el proyecto.</p>
+    <p class="modal-hint">Organiza las tareas de tu proyecto. Los cambios se guardan automáticamente.</p>
     
     <div id="projectPlanContent"></div>
     
@@ -1720,46 +1775,7 @@
     </div>
     
     <div class="modal-actions" style="margin-top:18px;">
-      <button class="primary" id="projectNoteSaveBtn">Guardar cambios</button>
-      <button class="btn-secondary" id="projectNoteCancelBtn">Cancelar</button>
-    </div>
-  </div>
-</div>
-
-<div id="classRecorderModal" class="modal-overlay" role="dialog">
-  <div class="modal-box" style="width:100%; max-width:440px;">
-    <h3 style="font-size:17px; color:var(--brass-300); margin-bottom:6px;">🎙️ Resumen de Clase con IA</h3>
-    <p class="modal-hint">Sube un audio existente o graba uno nuevo. La IA lo transcribirá y resumirá en segundos.</p>
-    
-    <div style="display:flex; gap:10px; margin-top:15px; margin-bottom:10px;">
-      <!-- Botón 1: Subir Archivo (Sin capture) -->
-      <label class="modal-file-label" id="classAudioUploadLabel" style="flex:1; padding:15px 5px; font-size:12.5px; background:rgba(0,0,0,0.2); margin-bottom:0;">
-        <span class="lbl-text">📁 Subir archivo</span>
-        <input type="file" id="classAudioUploadFile" accept="audio/*" />
-      </label>
-      
-      <!-- Botón 2: Grabar Ahora (Con capture) -->
-      <label class="modal-file-label" id="classAudioRecordLabel" style="flex:1; padding:15px 5px; font-size:12.5px; background:rgba(201,151,74,0.08); border-color:var(--brass-600); color:var(--brass-300); margin-bottom:0;">
-        <span class="lbl-text">🎙️ Grabar ahora</span>
-        <input type="file" id="classAudioRecordFile" accept="audio/*" capture="microphone" />
-      </label>
-    </div>
-    
-    <div id="classAudioStatus" style="font-size:11.5px; color:var(--brass-300); text-align:center; margin-bottom:16px; min-height:16px;"></div>
-    
-    <div class="modal-actions">
-      <button class="primary" id="btnProcessClass">Procesar y Resumir</button>
-      <button class="btn-secondary" id="btnCancelClass">Cancelar</button>
-      
-      <!-- BOTÓN PARA RECUPERAR RESÚMENES -->
-      <button id="btnRecoverSummaries" style="margin-top: 15px; width: 100%; padding: 12px; background: #2E8B57; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer;">
-        📥 Buscar Resúmenes Terminados
-      </button>
-
-      <!-- NUEVO BOTÓN PARA CAMBIAR URL -->
-      <button id="btnResetUrl" style="margin-top: 10px; width: 100%; padding: 10px; background: transparent; color: #aaa; border: 1px solid #555; border-radius: 8px; cursor: pointer;">
-        ⚙️ Cambiar URL del Servidor
-      </button>
+      <button class="primary" id="projectNoteSaveBtn">Listo</button>
     </div>
   </div>
 </div>
@@ -1961,12 +1977,10 @@
   function getBytes(url){
     return fetch(url, { cache: "no-store" })
       .then(function(res){
-        console.log("fetch " + url + " → HTTP " + res.status + " " + res.headers.get("content-type"));
         if (!res.ok) throw new Error("HTTP " + res.status);
         return res.arrayBuffer();
       })
       .catch(function(e1){
-        console.warn("fetch falló (" + (e1 && e1.message) + "), pruebo XHR…");
         return new Promise(function(resolve, reject){
           var x = new XMLHttpRequest();
           x.open("GET", url, true);
@@ -1981,7 +1995,6 @@
   }
   function decodeBytes(ab){
     var kind = sniffAudioBytes(ab);
-    console.log("Bytes: " + ab.byteLength + ", formato: " + kind);
     if (ab.byteLength < 2000) return Promise.reject(new Error("archivo muy pequeño (" + ab.byteLength + " bytes): " + kind));
     return new Promise(function(resolve, reject){
       audioCtx.decodeAudioData(ab, resolve, function(){ reject(new Error("no decodifica; formato: " + kind)); });
@@ -1989,10 +2002,9 @@
   }
   function wait(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
 
-  function useRealBuffer(buf, origen){
+  function useRealBuffer(buf){
     trainBuffer = buf;
     usingSynthetic = false;
-    console.log("✅ MP3 listo (" + buf.duration.toFixed(1) + " s) desde " + origen + ".");
     stopTrainSound();      /* reinicia con el audio real si estaba sonando el sintético */
     syncTrainAudio();
   }
@@ -2000,14 +2012,13 @@
   async function loadTrainAudio(){
     if (audioLoading || !audioCtx) return;
     audioLoading = true; lastAudioAttempt = Date.now();
-    console.log("Versión de audio cargada: " + AUDIO_BUILD);
     var key = nombreDeMiAudio, errs = [];
     try {
       /* 1) copia local guardada */
       var saved = await idbGet(key);
       if (saved) {
-        try { useRealBuffer(await decodeBytes(saved.slice(0)), "almacenamiento local"); audioLoading = false; return; }
-        catch(e){ console.warn("Copia local inválida, se borra:", e.message); await idbDel(key); }
+        try { useRealBuffer(await decodeBytes(saved.slice(0))); audioLoading = false; return; }
+        catch(e){ await idbDel(key); }
       }
       /* 2) red: cada fuente con 2 intentos */
       var urls = audioSources();
@@ -2018,11 +2029,10 @@
             var copia = ab.slice(0);
             var buf = await decodeBytes(ab);
             idbSet(key, copia);
-            useRealBuffer(buf, urls[i]);
+            useRealBuffer(buf);
             audioLoading = false; return;
           } catch(e){
             errs.push((i + 1) + "." + t + ": " + (e && e.message ? e.message : e));
-            console.warn("Intento " + (i + 1) + "." + t + " falló:", e && e.message ? e.message : e);
             if (t < 2) await wait(1500);
           }
         }
@@ -2030,11 +2040,10 @@
     } catch(e){ errs.push(String(e && e.message || e)); }
 
     var msg = "No se pudo bajar el audio (" + errs.join(" | ") + "). Uso sonido sintético y reintento luego.";
-    console.error("❌ " + msg);
     try { if (typeof showToast === "function") showToast("🔊 " + msg); } catch(_){}
     if (!trainBuffer) {
-      try { trainBuffer = buildSyntheticTrain(); usingSynthetic = true; console.log("✅ Sonido sintético listo."); syncTrainAudio(); }
-      catch(e2){ console.error("❌ Ni el sintético funcionó:", e2.message); }
+      try { trainBuffer = buildSyntheticTrain(); usingSynthetic = true; syncTrainAudio(); }
+      catch(e2){ console.error("Error al crear audio sintético:", e2.message); }
     }
     audioLoading = false;
   }
@@ -2044,7 +2053,6 @@
     if (usingSynthetic && !audioLoading && Date.now() - lastAudioAttempt > 20000) loadTrainAudio();
   }
   window.addEventListener("online", retryRealAudioIfNeeded);
-  document.addEventListener("visibilitychange", function(){ if (!document.hidden) retryRealAudioIfNeeded(); });
   document.addEventListener("click", retryRealAudioIfNeeded, true);
   if (audioCtx) loadTrainAudio();
 
@@ -2056,22 +2064,14 @@
         ["click","touchend","pointerup","keydown"].forEach(function(ev){
           document.removeEventListener(ev, tryUnlockAudio, true);
         });
-        console.log("✅ AudioContext desbloqueado.");
         syncTrainAudio();
       }
     };
     if (audioCtx.state === "running") { done(); return; }
-    audioCtx.resume().then(done).catch(function(e){ console.warn("⚠️ resume() rechazado:", e.name); });
+    audioCtx.resume().then(done).catch(function(){});
   }
   ["click","touchend","pointerup","keydown"].forEach(function(ev){
     document.addEventListener(ev, tryUnlockAudio, true);
-  });
-
-  /* Si Android suspende el contexto (pantalla apagada, etc.), lo reanudamos al volver */
-  document.addEventListener("visibilitychange", function(){
-    if (!document.hidden && audioCtx && audioUnlocked && audioCtx.state !== "running") {
-      audioCtx.resume().then(syncTrainAudio).catch(function(){});
-    }
   });
 
   function startTrainSound(){
@@ -2100,7 +2100,6 @@
 
   /* Calendar para horarios lejanos; enlace a Reloj para tiempos cortos. */
   function alarmState(){if(!state.alarm)state.alarm={fired:{}};if(!state.alarm.fired)state.alarm.fired={};return state.alarm;}
-  function playNotifAudio(){} /* Compatibilidad: ninguna alarma depende del navegador. */
   function fireDeadlineAlarm(key,title){
     if(emergencyActive())return;
     var a=alarmState();if(a.fired[key])return;
@@ -2110,77 +2109,6 @@
   function checkDeadlineAlarms(){updateNativeTimers();calendarTick();}
   function enableAlarm(){testNativeTimer();}
 
-/* --- BOTÓN PARA RECUPERAR RESÚMENES TERMINADOS DESDE DRIVE --- */
-  var btnRecover = document.getElementById("btnRecoverSummaries");
-  if(btnRecover) {
-      btnRecover.addEventListener("click", async function(){
-          var btn = this;
-          var origTxt = btn.innerHTML;
-          
-          try {
-              if (!state.gasWebAppUrl) {
-                  showToast("Primero debes procesar un audio para configurar la URL.");
-                  return;
-              }
-              
-              btn.innerHTML = "⏳ Buscando en tu nube...";
-              btn.disabled = true;
-
-              // Preguntarle a Google Apps Script si hay resúmenes listos
-              var res = await fetch(state.gasWebAppUrl, {
-                  method: "POST",
-                  body: JSON.stringify({ action: "check_pending" })
-              });
-              
-              var data = await res.json();
-              
-              if (data.status !== "success") throw new Error("Fallo al conectar con Drive.");
-
-              if (data.summaries.length === 0) {
-                  showToast("No hay resúmenes nuevos listos todavía.");
-              } else {
-                  // Si encuentra resúmenes, los procesamos uno por uno
-                  for (var i = 0; i < data.summaries.length; i++) {
-                      var sumData = data.summaries[i].data;
-                      
-                      var ds = todayStr();
-                      var taskId = uid();
-                      var taskName = prompt(`¡Resumen recuperado con éxito!\nTítulo para la clase:`, "Clase Magistral");
-                      if (!taskName) taskName = "Clase Recuperada";
-
-                      state.oneoff.push({ id: taskId, text: taskName, date: ds });
-                      
-                      var evidence = JSON.stringify({
-                          taskName: taskName,
-                          subtasks: [],
-                          note: "📝 **RESUMEN DE CLASE:**\n\n" + sumData.summary,
-                          image: null,
-                          savedAt: new Date().toISOString()
-                      });
-                      
-                      await dbSet(ds + "_" + taskId, evidence);
-                      if (!state.log[ds]) state.log[ds] = {};
-                      state.log[ds][taskId] = true;
-                      creditCompletionCoins(ds,taskId);
-                  }
-                  
-                  persist(); 
-                  renderActiveTab();
-                  showToast(`✅ ¡Se recuperaron ${data.summaries.length} resúmenes!`);
-                  
-                  // Si estamos dentro del modal de audio, lo cerramos
-                  var btnCancel = document.getElementById("btnCancelClass");
-                  if(btnCancel) btnCancel.click();
-              }
-          } catch(e) {
-              alert("❌ Error: " + e.message);
-          } finally {
-              btn.innerHTML = origTxt;
-              btn.disabled = false;
-          }
-      });
-  }
-  
   /* Memoria para saber qué pestañas de subtareas están abiertas */
   var openSubtasks = {};
   var selectedCalendarDate = null;
@@ -2300,6 +2228,7 @@
   var TrustedClock = (function(){
     var KEY = "bitacora_trusted_time";
     var SOURCES = [
+      { url: "./manifest.json", header: true },
       { url: "https://worldtimeapi.org/api/timezone/Etc/UTC", parse: function(j){ return j && j.unixtime ? j.unixtime * 1000 : NaN; } },
       { url: "https://timeapi.io/api/time/current/zone?timeZone=UTC", parse: function(j){ return j && j.dateTime ? Date.parse(String(j.dateTime).replace(/Z?$/, "Z")) : NaN; } }
     ];
@@ -2320,14 +2249,39 @@
       return t;
     }
     function save(){ try { localStorage.setItem(KEY, String(Math.floor(now()))); } catch(e){} }
+    function adoptDeviceClockIfIdle(){
+      if (synced) return;
+      var isActiveSession = !!(state && state.tracking && state.tracking.status !== "inactive");
+      if (isActiveSession) return;
+      var deviceNow = Date.now();
+      if (deviceNow > now()) {
+        base = { t: deviceNow, p: perf() };
+        lastTrusted = deviceNow;
+        save();
+      }
+    }
 
     function fetchOne(src){
       return new Promise(function(resolve, reject){
         var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-        var timer = setTimeout(function(){ if (ctrl) ctrl.abort(); reject(new Error("timeout")); }, 6000);
+        var timer = setTimeout(function(){ if (ctrl) ctrl.abort(); reject(new Error("timeout")); }, 4000);
         var t0 = perf();
+        if (src.header) {
+          fetch(src.url, { method: "HEAD", cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
+            .then(function(r){
+              clearTimeout(timer);
+              if (!r.ok) return reject(new Error("HTTP " + r.status));
+              var d = r.headers && r.headers.get("date");
+              var ms = d ? Date.parse(d) : NaN;
+              if (!isFinite(ms)) return reject(new Error("no-date-header"));
+              var rtt = (perf() !== null && t0 !== null) ? (perf() - t0) : 0;
+              resolve({ t: ms + rtt / 2, p: perf() });
+            })
+            .catch(function(e){ clearTimeout(timer); reject(e); });
+          return;
+        }
         fetch(src.url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined })
-          .then(function(r){ return r.json(); })
+          .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
           .then(function(j){
             clearTimeout(timer);
             var ms = src.parse(j);
@@ -2343,7 +2297,7 @@
       syncing = true;
       var i = 0;
       (function next(){
-        if (i >= SOURCES.length){ syncing = false; return; } /* sin internet: se mantiene la hora atrasada */
+        if (i >= SOURCES.length){ syncing = false; adoptDeviceClockIfIdle(); return; } /* sin red: avanza solo si no hay sesión activa */
         fetchOne(SOURCES[i++]).then(function(r){
           var wasSynced = synced;
           base = r; lastTrusted = r.t; synced = true; syncing = false;
@@ -2356,11 +2310,10 @@
     setInterval(sync, 5 * 60 * 1000);
     setInterval(save, 5000);
     window.addEventListener("online", sync);
-    document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") sync(); else save(); });
-    return { now: now, sync: sync, isSynced: function(){ return synced; } };
+    return { now: now, sync: sync, save: save, adoptDeviceClockIfIdle: adoptDeviceClockIfIdle, isSynced: function(){ return synced; } };
   })();
   function nowMs(){ return Number.isFinite(nativeActivationNow)?nativeActivationNow:TrustedClock.now(); }
-  function nowDate(){ return new Date(TrustedClock.now()); }
+  function nowDate(){ return new Date(nowMs()); }
 
   /* ===================== Utilidades de fecha ===================== */
   function pad(n){ return n < 10 ? "0" + n : "" + n; }
@@ -2453,7 +2406,8 @@ function defaultState(){
       routines: [],
       timeLog: {},
       tracking: { status: "inactive", taskId: null, taskDs: null, startTime: null, sessionEndsAt: null, sessionHours: null },
-      selectedProjectByDate: {}
+      selectedProjectByDate: {},
+      emergencyFlow: null
     };
   }
 
@@ -2524,17 +2478,6 @@ function defaultState(){
     });
     return pendingLocalWrites;
   }
-
-  /* El navegador avisa automáticamente cuando cambias de pestaña o minimizas la app */
-  document.addEventListener("visibilitychange", function() {
-    if (document.visibilityState === 'hidden' && bitacora_needs_sync) {
-      autoSyncToDrive();
-    } else if (document.visibilityState === 'visible') {
-      /* Volviste a la app (ej. regresaste a tu celular): revisamos si hay una versión
-         más nueva subida desde otro dispositivo mientras no mirabas. */
-      checkForRemoteUpdates();
-    }
-  });
 
   /* Al arrancar la app, revisamos si quedó algo pendiente de la sesión anterior */
   function checkPendingSyncOnLoad(){
@@ -2829,7 +2772,6 @@ function defaultState(){
       persist();
       safeRerenderActiveTab();
       showToast("⏱ Terminó un tiempo ×2." + (difficultyMult() > 1 ? "" : " El contador vuelve a ×1."));
-      playNotifAudio();
     }
   }
   function applyTaskDifficultyOnStart(id){
@@ -3265,7 +3207,6 @@ function defaultState(){
     recordCoinTransaction(coinState(),0,"item-use",{label:"Activaste el duplicador ×2 · 30 minutos",item:"booster"});
     persist();updateCoinBar();renderActiveTab();showToast("⚡ Monedas de trabajo ×2 durante 30 minutos. El tiempo de tus tareas sigue igual.");return true;
   }
-  function useCondenser(){return useBooster();} /* Compatibilidad con enlaces de versiones anteriores. */
   function useRpgItem(kind,confirmedAnswer){
     if(nativeBlocked())return false;
     if(kind==="booster")return useBooster();
@@ -3386,7 +3327,6 @@ function defaultState(){
     if(success){closeStudyProof();render();updateCoinBar();queueCalendarSync();persist().then(function(ok){if(ok)autoSyncToDrive();});if(taskId)creditTaskCoins(taskDay,taskId);showToast(decline?'Estudio sin captura: penalización de 5 monedas registrada. No se creó ninguna tarea.':'Captura guardada. El estudio ya está en tu bitácora como tarea completada.');}
     return success;
   }
-  document.addEventListener('visibilitychange',function(){if(!document.hidden&&dataReady){studyDismissed={};settleStudies();}});
 
   function consumeReroll(){
     var r=rpgState(); if (r.inv.reroll<=0) return false;
@@ -3605,10 +3545,6 @@ function defaultState(){
     maybeOpenNativeTimer("break");
   }
   /* ===================== Tienda de monedas ===================== */
-  var SHOP_PRICE={scroll:6,game:6,social:10};
-  var SHOP_MIN=10;
-  function closeShop(){}
-  function openShop(){openShopModal();}
   function buyShopItem(kind){return buyRpgItem(kind);}
 
   function fmtMS(sec){
@@ -3700,7 +3636,8 @@ function defaultState(){
     maybeOpenNativeTimer("session");
   }
 
-  /* Apagado de emergencia: registro persistente, separado de la configuración ordinaria. */
+  /* Apagado de emergencia: protocolo de 3 pasos (baño frío, contrato firmado y pausa psicológica). */
+  var EMERGENCY_COLD_SHOWER_SEC=600;
   function lastEmergency(){
     var rows=state&&state.emergencyStops;
     return Array.isArray(rows)&&rows.length?rows[rows.length-1]:null;
@@ -3708,6 +3645,9 @@ function defaultState(){
   var emergencyResumePending=false;
   function emergencyActive(){
     var e=lastEmergency();return emergencyResumePending||!!(e&&e.resumedAt===null);
+  }
+  function emergencyFlowActive(){
+    return (state&&state.emergencyFlow&&!emergencyActive())?state.emergencyFlow:null;
   }
   function emergencyWordCount(reason){
     return (String(reason||"").match(/[\p{L}\p{N}]+/gu)||[]).length;
@@ -3723,7 +3663,22 @@ function defaultState(){
       if(!isRecord(e)||!Number.isFinite(e.startedAt)||e.startedAt<=0||typeof e.reason!=="string"||e.reason.length>1500||emergencyWordCount(e.reason)<5||
         !(e.resumedAt===null?index===rows.length-1:Number.isFinite(e.resumedAt)&&e.resumedAt>=e.startedAt)||
         (index>0&&rows[index-1].resumedAt>e.startedAt))throw new Error("Evidencia de emergencia inválida.");
+      if(e.coldShowerCompletedAt!==undefined&&(!Number.isFinite(e.coldShowerCompletedAt)||e.coldShowerCompletedAt<=0))throw new Error("Fecha de baño de agua fría inválida.");
+      if(e.coldShowerDurationSec!==undefined&&(!Number.isFinite(e.coldShowerDurationSec)||e.coldShowerDurationSec<0))throw new Error("Duración de baño de agua fría inválida.");
+      if(e.contractSignedBy!==undefined&&(typeof e.contractSignedBy!=="string"||e.contractSignedBy.trim().length<3||e.contractSignedBy.length>120))throw new Error("Firma del contrato de emergencia inválida.");
+      if(e.contractSignedAt!==undefined&&(!Number.isFinite(e.contractSignedAt)||e.contractSignedAt<=0))throw new Error("Fecha del contrato de emergencia inválida.");
     });
+  }
+  function validateEmergencyFlow(flow){
+    if(!isRecord(flow)||["task","contract","reflection"].indexOf(flow.step)<0||
+      !Number.isFinite(flow.startedAt)||flow.startedAt<=0||
+      !Number.isFinite(flow.durationSec)||flow.durationSec<1||
+      typeof flow.taskId!=="string"||!flow.taskId.trim()||
+      typeof flow.ds!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(flow.ds))throw new Error("Flujo de emergencia inválido.");
+    if(flow.completedAt!==null&&flow.completedAt!==undefined&&(!Number.isFinite(flow.completedAt)||flow.completedAt<=0))throw new Error("Fecha de finalización de baño de agua fría inválida.");
+    if(flow.signedAt!==null&&flow.signedAt!==undefined&&(!Number.isFinite(flow.signedAt)||flow.signedAt<=0))throw new Error("Fecha de firma de emergencia inválida.");
+    if(flow.reason!==undefined&&typeof flow.reason!=="string")throw new Error("Motivo de emergencia inválido.");
+    if(flow.signature!==undefined&&typeof flow.signature!=="string")throw new Error("Firma de emergencia inválida.");
   }
   function emergencyResetTracking(){
     var tr=state.tracking;
@@ -3746,17 +3701,187 @@ function defaultState(){
     try{saveNativeRequest();}catch(e){showToast("No se pudo limpiar la solicitud local de Android.");}
     nativeTimerData.testAt=0;saveNativeTimers();nativeTimerRows="";
   }
-  async function activateEmergency(reason){
+  function startEmergencyColdShower(){
+    if(!dataReady||window.isImportingBackup||emergencyActive())return null;
+    if(state.emergencyFlow){tickEmergencyFlow();return state.emergencyFlow;}
+    var now=nowMs(),ds=todayStr(),coldId="em_cold_"+uid();
+    if(!Array.isArray(state.oneoff))state.oneoff=[];
+    state.oneoff.push({id:coldId,text:"🚿 Baño de agua fría",date:ds,isEmergencyTask:true});
+    if(!state.timeLog)state.timeLog={};
+    if(!state.timeLog[ds])state.timeLog[ds]={thinking:0,tasks:{},subtasks:{}};
+    if(!state.timeLog[ds].taskLimits)state.timeLog[ds].taskLimits={};
+    state.timeLog[ds].taskLimits[coldId]=EMERGENCY_COLD_SHOWER_SEC;
+    var tr=state.tracking;
+    if(tr&&tr.status!=="inactive"&&!breakActive()&&!tr.nativeWaiting){
+      flushTime();
+      tr.status="task";
+      tr.taskId=coldId;
+      tr.subtaskId=null;
+      tr.taskDs=ds;
+      tr.startTime=now;
+      tr.targetLimit=EMERGENCY_COLD_SHOWER_SEC;
+      tr.driving=false;tr.physical=false;tr.cognitive=false;
+      delete tr.followKey;
+    }
+    state.emergencyFlow={
+      taskId:coldId,
+      ds:ds,
+      startedAt:now,
+      durationSec:EMERGENCY_COLD_SHOWER_SEC,
+      completedAt:null,
+      step:"task",
+      reason:"",
+      signature:"",
+      signedAt:null
+    };
+    persist();
+    renderActiveTab();
+    renderEmergencyStatus();
+    showToast("🚿 Tarea automática iniciada: Baño de agua fría ("+fmtMS(EMERGENCY_COLD_SHOWER_SEC)+").");
+    return state.emergencyFlow;
+  }
+  function tickEmergencyFlow(){
+    var flow=emergencyFlowActive();
+    if(!flow)return;
+    if(flow.step==="task"){
+      var totalMs=flow.durationSec*1000;
+      var endAt=flow.startedAt+totalMs;
+      var remMs=Math.max(0,endAt-nowMs());
+      var pct=totalMs>0?Math.min(100,Math.max(0,((totalMs-remMs)/totalMs)*100)):100;
+      if(remMs<=0){
+        flow.step="contract";
+        flow.completedAt=endAt;
+        var tr=state.tracking;
+        if(tr&&tr.status==="task"&&tr.taskId===flow.taskId){
+          flushTime(endAt);
+          tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=nowMs();
+        }
+        persist();
+        renderActiveTab();
+        syncEmergencyModalUI();
+        var modal=document.getElementById("emergencyModal");
+        if(modal&&!modal.classList.contains("open")){
+          modal.classList.add("open");
+          var chk=document.getElementById("emergencyContractCheck");
+          if(chk)chk.focus();
+        }
+        showToast("🚿 Baño de agua fría completado. Firma el contrato de validación para desbloquear la decisión.");
+      }
+      var timerEl=document.getElementById("emergencyColdTimer");
+      if(timerEl)timerEl.textContent=fmtMS(remMs/1000);
+      var barEl=document.getElementById("emergencyColdBar");
+      if(barEl)barEl.style.width=pct.toFixed(1)+"%";
+      var progEl=document.getElementById("emergencyColdProgress");
+      if(progEl)progEl.setAttribute("aria-valuenow",String(Math.round(pct)));
+      renderEmergencyStatus();
+    }
+  }
+  function submitEmergencyContract(signature,reason,checked){
+    var flow=emergencyFlowActive();
+    if(!flow||flow.step!=="contract")return {ok:false,error:"Primero completa la tarea «Baño de agua fría»."};
+    signature=String(signature||"").trim();
+    reason=String(reason||"").trim();
+    if(!checked)return {ok:false,error:"Debes marcar la casilla del contrato garantizando que completaste el baño de agua fría."};
+    if(signature.length<3||signature.length>120)return {ok:false,error:"Escribe tu firma completa (mínimo 3 caracteres) para validar el contrato."};
+    if(reason.length>1500||emergencyWordCount(reason)<5)return {ok:false,error:"Escribe al menos 5 palabras para justificar la emergencia."};
+    flow.signature=signature;
+    flow.reason=reason;
+    flow.signedAt=nowMs();
+    flow.step="reflection";
+    persist();
+    renderEmergencyStatus();
+    syncEmergencyModalUI();
+    return {ok:true};
+  }
+  async function saveColdShowerContractEvidence(flow,outcomeLabel){
+    if(!flow||!flow.taskId||!flow.ds)return;
+    var signedAt=flow.signedAt||nowMs();
+    var note="CONTRATO DE BAÑO DE AGUA FRÍA ("+outcomeLabel+")\n"+
+      "Firmado por: "+(flow.signature||"Sin firma")+"\n"+
+      "Fecha de firma: "+new Date(signedAt).toLocaleString()+"\n"+
+      "Duración: "+fmtMS(flow.durationSec||0)+"\n"+
+      "Motivo declarado: "+(flow.reason||"");
+    var evidence=JSON.stringify({
+      taskName:"🚿 Baño de agua fría",
+      subtasks:[],
+      note:note,
+      image:null,
+      savedAt:new Date(nowMs()).toISOString()
+    });
+    try{await dbSet(flow.ds+"_"+flow.taskId,evidence);}catch(e){showToast("No se pudo guardar el contrato en la galería local.");}
+    if(!state.log)state.log={};
+    if(!state.log[flow.ds])state.log[flow.ds]={};
+    state.log[flow.ds][flow.taskId]=true;
+  }
+  async function chooseKeepSystemActive(){
+    var flow=emergencyFlowActive();
+    if(!flow||flow.step!=="reflection")return false;
+    await saveColdShowerContractEvidence(flow,"Decidió mantener el sistema activo");
+    var tr=state.tracking;
+    if(tr&&tr.status==="task"&&tr.taskId===flow.taskId){
+      tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=nowMs();
+    }
+    state.emergencyFlow=null;
+    await persist();
+    render();
+    updateCoinBar();
+    closeEmergencyModal();
+    showToast("🔥 ¡Gran decisión! Cumpliste el baño de agua fría y mantuviste el sistema activo.");
+    return true;
+  }
+  function cancelEmergencyFlow(){
+    var flow=emergencyFlowActive();
+    if(flow){
+      var tr=state.tracking;
+      if(tr&&tr.status==="task"&&tr.taskId===flow.taskId){
+        tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=nowMs();
+      }
+      if(flow.step==="task"){
+        if(Array.isArray(state.oneoff))state.oneoff=state.oneoff.filter(function(o){return o.id!==flow.taskId;});
+        if(state.timeLog&&state.timeLog[flow.ds]){
+          if(state.timeLog[flow.ds].tasks)delete state.timeLog[flow.ds].tasks[flow.taskId];
+          if(state.timeLog[flow.ds].taskLimits)delete state.timeLog[flow.ds].taskLimits[flow.taskId];
+        }
+      }
+      state.emergencyFlow=null;
+      persist();
+      renderActiveTab();
+      renderEmergencyStatus();
+    }
+    closeEmergencyModal();
+    showToast("Apagado cancelado. El sistema sigue activo.");
+  }
+  async function activateEmergency(reason,meta){
     reason=String(reason||"").trim();
     if(!dataReady||window.isImportingBackup||nativeCommitBusy||emergencyActive()||reason.length>1500||emergencyWordCount(reason)<5)return false;
     var at=nowMs(),tr=state.tracking;
+    var flow=state.emergencyFlow;
+    var src=meta||flow;
     /* Guarda el trabajo real, sin completar la tarea ni acreditar tiempo posterior. */
     if(!tr.nativeWaiting&&tr.startTime&&!breakActive()){
       var end=tr.sessionEndsAt?Math.min(at,tr.sessionEndsAt):at;
       if(end>tr.startTime)flushTime(end);
     }
+    if(flow){
+      await saveColdShowerContractEvidence(flow,"Apagado de emergencia ejecutado");
+      state.emergencyFlow=null;
+    }
+    var entry={startedAt:at,reason:reason,resumedAt:null};
+    if(src&&(src.contractSignedBy||src.signature)){
+      var signer=String(src.contractSignedBy||src.signature).trim();
+      if(signer.length>=3&&signer.length<=120){
+        entry.contractSignedBy=signer;
+        entry.contractSignedAt=Number.isFinite(src.contractSignedAt||src.signedAt)?(src.contractSignedAt||src.signedAt):at;
+      }
+    }
+    if(src&&Number.isFinite(src.coldShowerCompletedAt||src.completedAt)){
+      entry.coldShowerCompletedAt=src.coldShowerCompletedAt||src.completedAt;
+    }
+    if(src&&Number.isFinite(src.coldShowerDurationSec||src.durationSec)){
+      entry.coldShowerDurationSec=src.coldShowerDurationSec||src.durationSec;
+    }
     if(!Array.isArray(state.emergencyStops))state.emergencyStops=[];
-    state.emergencyStops.push({startedAt:at,reason:reason,resumedAt:null});
+    state.emergencyStops.push(entry);
     (state.studySessions||[]).forEach(function(s){
       if(s.status==="active"){
         if(at>=s.endsAt)s.status="pending";
@@ -3784,39 +3909,165 @@ function defaultState(){
     render();updateCoinBar();updateNativeTimers();queueCalendarSync();showToast("Modo emergencia desactivado. Puedes iniciar una sesión nueva.");return true;
   }
   function renderEmergencyStatus(){
-    var active=emergencyActive(),btn=document.getElementById("emergencyButton");
-    btn.textContent=active?"⏻ Reactivar sistema":"⏻ Apagado de emergencia";
-    btn.setAttribute("aria-pressed",String(active));
+    var active=emergencyActive(),flow=emergencyFlowActive(),btn=document.getElementById("emergencyButton");
+    if(!btn)return;
+    var statusEl=document.getElementById("emergencyStatus");
+    if(active){
+      btn.textContent="⏻ Reactivar sistema";
+      btn.setAttribute("aria-pressed","true");
+      if(statusEl)statusEl.textContent="Sistema apagado · inicio automático bloqueado";
+    }else if(flow){
+      btn.setAttribute("aria-pressed","false");
+      if(flow.step==="task"){
+        var remSec=Math.max(0,Math.ceil(((flow.startedAt+flow.durationSec*1000)-nowMs())/1000));
+        btn.textContent="🚿 Baño frío ("+fmtMS(remSec)+")";
+        if(statusEl)statusEl.textContent="Protocolo de emergencia · baño de agua fría en curso";
+      }else if(flow.step==="contract"){
+        btn.textContent="📜 Firmar contrato (baño frío)";
+        if(statusEl)statusEl.textContent="Baño de agua fría completado · firma el contrato para continuar";
+      }else{
+        btn.textContent="🧠 Decidir apagado de emergencia";
+        if(statusEl)statusEl.textContent="Contrato firmado · pendiente decisión final";
+      }
+    }else{
+      btn.textContent="⏻ Apagado de emergencia";
+      btn.setAttribute("aria-pressed","false");
+      if(statusEl)statusEl.textContent="";
+    }
     document.body.classList.toggle("emergency-active",active);
-    document.getElementById("emergencyStatus").textContent=active?"Sistema apagado · inicio automático bloqueado":"";
-    document.querySelectorAll('[data-action="play-task"],[data-action="toggle-master"],[data-action="toggle-auto-start"],[data-action="native-add"],[data-action="enable-alarm"]').forEach(function(b){if(active)b.disabled=true;});
+    document.querySelectorAll('[data-action="play-task"],[data-action="play-subtask"],[data-action="toggle-master"],[data-action="toggle-auto-start"],[data-action="native-add"],[data-action="enable-alarm"]').forEach(function(b){if(active)b.disabled=true;});
+  }
+  function updateEmergencySignaturePreview(){
+    var sigInput=document.getElementById("emergencySignature");
+    var prev=document.getElementById("emergencySignaturePreview");
+    if(!sigInput||!prev)return;
+    var val=sigInput.value.trim();
+    if(val.length>0){
+      prev.hidden=false;
+      prev.textContent="Firmado por: "+val+" · "+new Date(nowMs()).toLocaleString();
+    }else{
+      prev.hidden=true;
+      prev.textContent="";
+    }
+  }
+  function syncEmergencyModalUI(){
+    var active=emergencyActive(),flow=emergencyFlowActive(),e=lastEmergency();
+    var stepper=document.getElementById("emergencyStepper");
+    var stepTask=document.getElementById("emergencyStepTask");
+    var stepContract=document.getElementById("emergencyStepContract");
+    var stepReflection=document.getElementById("emergencyStepReflection");
+    var reactActions=document.getElementById("emergencyReactivateActions");
+    var confirmBtn=document.getElementById("emergencyConfirm");
+    var cancelBtn=document.getElementById("emergencyCancel");
+    var errEl=document.getElementById("emergencyError");
+    var history=document.getElementById("emergencyHistory"),records=document.getElementById("emergencyLastEvidence");
+    errEl.textContent="";
+    history.hidden=!e;history.open=active;records.replaceChildren();
+    (state.emergencyStops||[]).slice().reverse().forEach(function(row){
+      var p=document.createElement("p");
+      var line=new Date(row.startedAt).toLocaleString()+" · "+(row.resumedAt===null?"Activo":"Reactivado: "+new Date(row.resumedAt).toLocaleString());
+      if(row.contractSignedBy)line+=" · Contrato firmado por: "+row.contractSignedBy;
+      p.textContent=line+"\n"+row.reason;
+      records.appendChild(p);
+    });
+    if(active){
+      stepper.hidden=true;
+      stepTask.hidden=true;stepContract.hidden=true;stepReflection.hidden=true;
+      reactActions.hidden=false;
+      confirmBtn.hidden=false;cancelBtn.hidden=false;
+      confirmBtn.setAttribute("data-mode","reactivate");
+      confirmBtn.textContent="Confirmar reactivación";
+      document.getElementById("emergencyTitle").textContent="Reactivar el sistema";
+      document.getElementById("emergencyHint").textContent="El encendido manual volverá a estar disponible. El automático conserva su configuración para el próximo día.";
+    }else if(flow&&flow.step==="task"){
+      stepper.hidden=false;stepper.textContent="Paso 1 de 3 · Desbloqueo: Baño de agua fría (10 min)";
+      stepTask.hidden=false;stepContract.hidden=true;stepReflection.hidden=true;
+      reactActions.hidden=true;confirmBtn.hidden=true;cancelBtn.hidden=true;
+      document.getElementById("emergencyTitle").textContent="🔒 Apagado bloqueado";
+      document.getElementById("emergencyHint").textContent="Completa los 10 minutos de la tarea automática «Baño de agua fría» para desbloquear el contrato de validación.";
+      var totalMs=flow.durationSec*1000,remMs=Math.max(0,(flow.startedAt+totalMs)-nowMs());
+      var pct=totalMs>0?Math.min(100,Math.max(0,((totalMs-remMs)/totalMs)*100)):100;
+      document.getElementById("emergencyColdTimer").textContent=fmtMS(remMs/1000);
+      document.getElementById("emergencyColdBar").style.width=pct.toFixed(1)+"%";
+      document.getElementById("emergencyColdProgress").setAttribute("aria-valuenow",String(Math.round(pct)));
+    }else if(flow&&flow.step==="contract"){
+      stepper.hidden=false;stepper.textContent="Paso 2 de 3 · Contrato de validación";
+      stepTask.hidden=true;stepContract.hidden=false;stepReflection.hidden=true;
+      reactActions.hidden=true;confirmBtn.hidden=true;cancelBtn.hidden=true;
+      document.getElementById("emergencyTitle").textContent="📜 Contrato de baño de agua fría";
+      document.getElementById("emergencyHint").textContent="Firma tu declaración de que cumpliste el baño de agua fría y describe la emergencia real.";
+      document.getElementById("emergencyContractCheck").checked=false;
+      document.getElementById("emergencySignature").value=flow.signature||"";
+      document.getElementById("emergencyReason").value=flow.reason||"";
+      updateEmergencySignaturePreview();
+    }else if(flow&&flow.step==="reflection"){
+      stepper.hidden=false;stepper.textContent="Paso 3 de 3 · 🔓 Apagado desbloqueado";
+      stepTask.hidden=true;stepContract.hidden=true;stepReflection.hidden=false;
+      reactActions.hidden=false;confirmBtn.hidden=false;cancelBtn.hidden=true;
+      confirmBtn.setAttribute("data-mode","shutdown");
+      confirmBtn.textContent="🔓 Sí, apagar el sistema ahora";
+      document.getElementById("emergencyTitle").textContent="¿Quieres apagar el sistema o seguir activo?";
+      document.getElementById("emergencyHint").textContent="Antes de tomar la decisión definitiva, lee esto con calma después de tu baño de agua fría.";
+      document.getElementById("emergencyReflectionSummary").textContent="Contrato firmado por «"+(flow.signature||"")+"» el "+new Date(flow.signedAt||nowMs()).toLocaleString()+". Motivo que escribiste:";
+      document.getElementById("emergencyReflectionQuote").textContent="«"+(flow.reason||"")+"»";
+    }
   }
   function openEmergencyModal(){
-    var active=emergencyActive(),e=lastEmergency(),reason=document.getElementById("emergencyReason");
-    document.getElementById("emergencyTitle").textContent=active?"Reactivar el sistema":"Apagado de emergencia";
-    document.getElementById("emergencyHint").textContent=active?"El encendido manual volverá a estar disponible. El automático conserva su configuración para el próximo día.":"La sesión terminará y el arranque automático quedará bloqueado hasta reactivar. Las alarmas ya enviadas a Android se deben cancelar desde Temporizadores; Calendar requiere conexión.";
-    document.getElementById("emergencyReasonFields").hidden=active;reason.required=!active;reason.value="";
-    document.getElementById("emergencyError").textContent="";
-    var history=document.getElementById("emergencyHistory"),records=document.getElementById("emergencyLastEvidence");
-    history.hidden=!e;history.open=active;records.replaceChildren();
-    (state.emergencyStops||[]).slice().reverse().forEach(function(row){var p=document.createElement("p");p.textContent=new Date(row.startedAt).toLocaleString()+" · "+(row.resumedAt===null?"Activo":"Reactivado: "+new Date(row.resumedAt).toLocaleString())+"\n"+row.reason;records.appendChild(p);});
-    document.getElementById("emergencyConfirm").textContent=active?"Confirmar reactivación":"Guardar evidencia y apagar";
-    document.getElementById("emergencyModal").classList.add("open");(active?document.getElementById("emergencyConfirm"):reason).focus();
+    if(!emergencyActive())startEmergencyColdShower();
+    syncEmergencyModalUI();
+    document.getElementById("emergencyModal").classList.add("open");
+    var active=emergencyActive(),flow=emergencyFlowActive();
+    if(active)document.getElementById("emergencyConfirm").focus();
+    else if(flow&&flow.step==="task")document.getElementById("emergencyAbortTask").focus();
+    else if(flow&&flow.step==="contract")document.getElementById("emergencyContractCheck").focus();
+    else if(flow&&flow.step==="reflection")document.getElementById("emergencyKeepActive").focus();
   }
   function closeEmergencyModal(){
     document.getElementById("emergencyModal").classList.remove("open");
     document.getElementById("emergencyButton").focus();
   }
   document.getElementById("emergencyCancel").onclick=closeEmergencyModal;
+  document.getElementById("emergencyHideTask").onclick=closeEmergencyModal;
+  document.getElementById("emergencyAbortTask").onclick=cancelEmergencyFlow;
+  document.getElementById("emergencyAbortContract").onclick=cancelEmergencyFlow;
+  document.getElementById("emergencySignature").addEventListener("input",updateEmergencySignaturePreview);
+  document.getElementById("emergencySignContract").addEventListener("click",function(){
+    var res=submitEmergencyContract(
+      document.getElementById("emergencySignature").value,
+      document.getElementById("emergencyReason").value,
+      document.getElementById("emergencyContractCheck").checked
+    );
+    if(!res.ok){document.getElementById("emergencyError").textContent=res.error;return;}
+    document.getElementById("emergencyKeepActive").focus();
+  });
+  document.getElementById("emergencyKeepActive").addEventListener("click",async function(){
+    var btn=this;if(btn.disabled)return;btn.disabled=true;
+    try{await chooseKeepSystemActive();}finally{btn.disabled=false;}
+  });
   document.getElementById("emergencyModal").addEventListener("keydown",function(e){if(e.key==="Escape"){e.preventDefault();closeEmergencyModal();}});
   document.getElementById("emergencyForm").addEventListener("submit",async function(e){
     e.preventDefault();e.stopPropagation();
-    var reason=document.getElementById("emergencyReason").value.trim(),active=emergencyActive(),btn=document.getElementById("emergencyConfirm");
+    var active=emergencyActive(),flow=emergencyFlowActive(),btn=document.getElementById("emergencyConfirm");
     if(btn.disabled)return;
-    if(!active&&emergencyWordCount(reason)<5){document.getElementById("emergencyError").textContent="Escribe al menos 5 palabras para justificar la emergencia.";return;}
+    if(!active){
+      if(!flow||flow.step==="task"){
+        document.getElementById("emergencyError").textContent="Debes completar primero la tarea «Baño de agua fría».";
+        return;
+      }
+      if(flow.step==="contract"){
+        var res=submitEmergencyContract(
+          document.getElementById("emergencySignature").value,
+          document.getElementById("emergencyReason").value,
+          document.getElementById("emergencyContractCheck").checked
+        );
+        if(!res.ok)document.getElementById("emergencyError").textContent=res.error;
+        else document.getElementById("emergencyKeepActive").focus();
+        return;
+      }
+    }
     btn.disabled=true;
     try{
-      var ok=active?await resumeEmergency():await activateEmergency(reason);
+      var ok=active?await resumeEmergency():await activateEmergency(flow.reason,flow);
       if(ok||(!active&&emergencyActive()))closeEmergencyModal();
       else document.getElementById("emergencyError").textContent="No se pudo guardar. Inténtalo de nuevo.";
     }finally{btn.disabled=false;}
@@ -3854,6 +4105,7 @@ function defaultState(){
   function playTask(ds, id, subId, presetSecs){
     if(nativeBlocked())return;
     if (breakActive()){ showToast("🪙 Estás en descompresión. Esperá a que termine para empezar."); return; }
+    if (!nativeApplying && (!state.tracking || state.tracking.status === "inactive")) { showToast("Enciende una sesión primero para ejecutar tareas."); return; }
     var log = state.timeLog[ds];
     var elapsed = 0;
     var existingLimit = null;
@@ -3881,7 +4133,7 @@ function defaultState(){
         var est = prompt("⏱ ¿Cuántos minutos estimas para esta " + (subId ? "subtarea" : "tarea") + "?\n\n(Deja en blanco o pon 0 para continuar con cronómetro infinito):");
         if (est === null) return; 
         var mins = parseFloat(est.replace(",", "."));
-        targetSecs = (mins > 0 && !isNaN(mins)) ? Math.round(mins * 60) : null;
+        targetSecs = (mins > 0 && !isNaN(mins)) ? Math.round(elapsed + mins * 60) : null;
       }
       
       if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque"))return;
@@ -3935,6 +4187,7 @@ function defaultState(){
   function pauseTask(){
     if(emergencyActive())return;
     if (breakActive()) return;
+    if (!state.tracking || state.tracking.status === "inactive") return;
     flushTime();
     state.tracking.status    = "thinking";
     state.tracking.taskId    = null;
@@ -3949,6 +4202,7 @@ function defaultState(){
   function stopTask(ds, id){
     if(emergencyActive())return;
     if (breakActive()) return;
+    if (!state.tracking || state.tracking.status === "inactive") return;
     flushTime();
     state.tracking.status    = "thinking";
     state.tracking.taskId    = null;
@@ -3961,79 +4215,11 @@ function defaultState(){
     showToast("Tarea completada.");
   }
 
-  /* ===================== Control de Pantalla (Apagar/Encender) ===================== */
-  document.addEventListener("visibilitychange", function(){
-    if (!dataReady || window.isImportingBackup) return;
-    if (document.visibilityState === "hidden"){
-      /* 1. Cuando tapas la pantalla: Congela el tiempo exacto y guarda localmente */
-      flushTime();
-      persist();
-    } else if (document.visibilityState === "visible") {
-      /* Reanudar nunca abre una autorización ni cierra otra ventana de Google. */
-      silentTokenRenew();
-    }
-  });
-
-  /* --- Ayudante para marcar subtareas automáticamente --- */
-  function autoMarkSubtaskDone(ds, taskId, subId) {
-    var isGlobal = false;
-    var target = state.oneoff.find(function(o){ return o.id === taskId; });
-    if (target) isGlobal = true;
-    if (!target) {
-      state.projects.forEach(function(p){
-         var pt = p.tasks && p.tasks.find(function(x){ return x.id === taskId; });
-         if (pt) { target = pt; isGlobal = true; }
-      });
-    }
-    if (!target) {
-      target = state.habits.find(function(h){ return h.id === taskId; }) ||
-               state.routines.find(function(r){ return r.id === taskId; });
-    }
-    if (target && target.subtasks) {
-      if (isGlobal) {
-        var sub = target.subtasks.find(function(s){ return s.id === subId; });
-        if (sub) { sub.done = true; sub.doneAt = ds; }
-      } else {
-        if (!state.log[ds]) state.log[ds] = {};
-        state.log[ds][subId] = true;
-      }
-    }
-    creditCompletionCoins(ds,taskId);
-  }
-
-  /* --- Ayudante para auto-completar tareas principales --- */
-  function autoMarkMainTaskDone(ds, taskId) {
-    var taskText = "Tarea";
-    var taskSubtasks = [];
-    var allT = getTasksForDate(ds);
-    var t = allT.find(function(x){ return x.id === taskId; });
-    
-    if (t) {
-      taskText = t.text;
-      if (t.type === "oneoff") {
-        var orig = state.oneoff.find(function(x){ return x.id === taskId; });
-        if (orig && orig.subtasks) taskSubtasks = orig.subtasks;
-      }
-    }
-    
-    var evidence = JSON.stringify({
-      taskName: taskText,
-      subtasks: taskSubtasks,
-      note: "Completada automáticamente (Se superó el tiempo estimado + 10 min de gracia).",
-      image: null,
-      savedAt: new Date().toISOString()
-    });
-    
-    var key = ds + "_" + taskId;
-    dbSet(key, evidence).then(function(){
-      if (!window.isImportingBackup) markDone(ds, taskId);
-    }).catch(function(){ showToast("No se pudo guardar la evidencia automática. La tarea no se marcó como cumplida."); });
-  }
-
   /* Refresca los cronómetros visibles y ejecuta viajes en el tiempo */
   function updateLiveTimers(){
     if (!state || window.isImportingBackup) return; /* Bloqueo de seguridad durante restauraciones */
     if(emergencyActive()){stopTrainSound();updateCoinBar();updateNativeTimers();calendarTick();return;}
+    tickEmergencyFlow();
     settleStudies();
     if(nativeWaiting()&&!nativeApplying){reconcileNativeAcrossTabs();updateNativeTimers();return;}
     if(resumeUnconfirmedNativeTimer(nativeTimerDesired()))return;
@@ -4044,6 +4230,7 @@ function defaultState(){
     expireDifficulty();
     var today = todayStr();      /* hora del dispositivo: tareas, calendario, etc. */
     var now = new Date();
+    if (!state.tracking || state.tracking.status === "inactive") TrustedClock.adoptDeviceClockIfIdle();
     var tnow = nowDate();        /* hora internacional: solo tiempo de ejecución del sistema */
     var tToday = dateToStr(tnow);
 
@@ -4070,27 +4257,27 @@ function defaultState(){
       return; /* Sin arranque automático, alarmas de inactividad ni ejecución durante el permiso. */
     }
 
-    /* --- FASE 0b: ENCENDIDO AUTOMÁTICO DIARIO (6:00, sesión de 8 h) --- */
+    /* --- FASE 0b: ENCENDIDO AUTOMÁTICO DIARIO (6:00 → 22:30) --- */
     if (state.tracking && state.tracking.status === "inactive" && state.tracking.autoStartEnabled !== false && state.tracking.lastAutoStartDs !== tToday){
       var autoStartMs = new Date(tnow.getFullYear(), tnow.getMonth(), tnow.getDate(), AUTO_START_HOUR, 0, 0, 0).getTime();
       var autoEndMs   = autoStartMs + AUTO_SESSION_HOURS * 3600 * 1000;
       if (tnow.getTime() >= autoStartMs){
         state.tracking.lastAutoStartDs = tToday; /* una sola vez por día */
         if (tnow.getTime() < autoEndMs){
-          if(beginNativeRequest({kind:'session',hours:(autoEndMs-nowMs())/3600000,autoDay:tToday},Math.max(1,Math.round((autoEndMs-nowMs())/1000)),"Sesión automática"))return;
           prepareRpgSession();
           /* Arranca con la hora real de las 6:00 aunque la app se abra más tarde */
           state.tracking.status        = "thinking";
           state.tracking.taskId        = null;
           state.tracking.subtaskId     = null;
           state.tracking.taskDs        = null;
-          state.tracking.startTime     = Math.max(autoStartMs,Math.min(nowMs(),coinState().lastBreakEndedAt||0));
+          state.tracking.startTime     = Math.max(autoStartMs,Math.min(nowMs(),coinState().lastBreakEndedAt||0),Math.min(nowMs(),(lastEmergency()||{}).resumedAt||0));
           state.tracking.targetLimit   = null;
           state.tracking.sessionHours  = AUTO_SESSION_HOURS;
           state.tracking.sessionEndsAt = autoEndMs;
           state.tracking.lastAutoStartAt = tnow.getTime(); /* última hora (internacional) en que se aplicó el encendido */
           persist();
           safeRerenderActiveTab();
+          updateCoinBar();
           showToast("☀️ Sistema encendido automáticamente (" + AUTO_SESSION_HOURS + " h).");
         } else {
           state.tracking.lastAutoStartAt = tnow.getTime();
@@ -4150,9 +4337,6 @@ function defaultState(){
             safeRerenderActiveTab();
             showToast("⏳ Ejecución obligatoria: " + t.text);
 
-            /* Alarma sonora de 3 segundos (instancia global reutilizada) */
-            playNotifAudio();
-
             return; /* Cortamos aquí para que el DOM se actualice tranquilo este segundo */
           }
         }
@@ -4185,7 +4369,6 @@ function defaultState(){
       if (target && activeElapsed >= (target + 600)) {
         pauseTask();
         showToast("⏰ Tiempo excedido. La tarea quedó pendiente (no se auto-completa).");
-        playNotifAudio();
         return;
       }
 
@@ -4203,7 +4386,6 @@ function defaultState(){
     }
   }
 
-  document.addEventListener("visibilitychange",function(){if(!document.hidden&&dataReady){followPromptDue=true;followTick();}});
   window.addEventListener("pageshow",function(){if(dataReady){followPromptDue=true;followTick();}});
   setInterval(updateLiveTimers, 1000);
 
@@ -4520,37 +4702,6 @@ function defaultState(){
     if (ratio > 0) return 2;
     return 1;
   }
-  function computeCurrentStreak(){
-    var today = todayStr();
-    var ts = dayStats(today);
-    var cursor = strToDate(today);
-    if (!(ts.total > 0 && ts.done === ts.total)) cursor.setDate(cursor.getDate()-1);
-    var streak = 0, guard = 0;
-    while (guard < 5000){
-      var ds = dateToStr(cursor);
-      if (ds < state.firstUseDate) break;
-      var s = dayStats(ds);
-      if (s.total === 0){ cursor.setDate(cursor.getDate()-1); guard++; continue; }
-      if (s.done === s.total){ streak++; cursor.setDate(cursor.getDate()-1); }
-      else break;
-      guard++;
-    }
-    return streak;
-  }
-  function computeBestStreak(){
-    var best = 0, run = 0;
-    var today = todayStr();
-    dateRangeArray(state.firstUseDate, today).forEach(function(ds){
-      if (ds === today) return;
-      var s = dayStats(ds);
-      if (s.total === 0) return;
-      if (s.done === s.total){ run++; if (run > best) best = run; }
-      else run = 0;
-    });
-    var ts = dayStats(today);
-    if (ts.total > 0 && ts.done === ts.total){ run++; if (run > best) best = run; }
-    return best;
-  }
   function habitStreak(habit){
     var ds=todayStr(), r=rpgState();
     if (!(state.log[ds]&&state.log[ds][habit.id])&&!r.shieldUsed[ds+"_"+habit.id]) ds=addDays(ds,-1);
@@ -4740,7 +4891,6 @@ function defaultState(){
     state=saved;nativeRequest=null;nativeDispatching=false;nativeTimerRows='';localRevision++;render();updateCoinBar();updateNativeTimers();
   }
   window.addEventListener('storage',function(e){if(e.key===NATIVE_PENDING_KEY&&!e.newValue)reconcileNativeAcrossTabs();});
-  document.addEventListener('visibilitychange',function(){if(!document.hidden)reconcileNativeAcrossTabs();});
   function handleNativeReturn(){
     if(!dataReady)return;
     var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled');
@@ -4944,6 +5094,8 @@ function defaultState(){
   }
   function updateCalendarUI(){
     var el=document.getElementById('calendarAlarmStatus'),btn=document.getElementById('calendarAlarmConnect');
+    var bar=el&&el.closest?el.closest('.calendar-alarm-bar'):null;
+    if(bar)bar.classList.toggle('is-connected',!!(calendarTokenValid()&&!calendarError));
     if(el)el.textContent=calendarStatus();
     if(btn){btn.disabled=!!calendarAuth;btn.textContent=calendarTokenValid()?'Sincronizar':'Conectar Calendar';}
   }
@@ -5153,7 +5305,6 @@ function defaultState(){
       say('Próximo aviso: '+(ev.summary||next.key)+'\nHora en Google (zona '+calendarTz()+'): '+when+'\nNotificaciones: '+(ov.length?ov.map(function(m){return m.minutes+' min antes ('+m.method+')';}).join(', '):'NINGUNA: este evento no avisará')+'\nGoogle confirmó el evento, pero no confirma su entrega al teléfono. Revisa la sincronización, los permisos, el sonido y la batería de Calendar.');
     }catch(e){say(e.message||'No se pudo verificar.');}
   }
-  document.addEventListener('visibilitychange',function(){if(!document.hidden){maybeRefreshCalendarToken();queueCalendarSync();}});
   window.addEventListener('online',queueCalendarSync);
 
   /* ===================== Recordatorios por tarea ===================== */
@@ -5211,37 +5362,6 @@ function defaultState(){
     return getStatus(meta&&meta.type==='oneoff'?meta.item.date:ds,id)==='done';
   }
   function evidenceStatusHtml(ds,id){var done=evidenceTaskCompleted(ds,id);return '<div class="evidence-task-status" style="font-size:11px;margin:8px 0;color:var(--'+(done?'done':'text-muted')+');">'+(done?'✔ Completada · evidencia guardada':'◷ Pendiente · evidencia guardada')+'</div>';}
-
-  function openEvidenceModal(ds, id){
-    pendingEvidence  = { ds: ds, id: id };
-    isEditingEvidence = false;
-    editingOriginal=null;
-    editingPrevImage  = null;
-
-    var title = document.getElementById("evidModalTitle");
-    var saveBtn = document.getElementById("evidenceSaveBtn");
-    var noteInput = document.getElementById("evidenceNote");
-    
-    if (title) title.textContent = "📋 Evidencia de la tarea";
-    if (saveBtn){saveBtn.textContent = "Guardar evidencia";saveBtn.disabled=false;}
-    if (noteInput) noteInput.placeholder = "Registra avances o resultados de la tarea...";
-
-    /* Limpiar campos */
-    if (noteInput) noteInput.value = "";
-    document.getElementById("evidencePreview").innerHTML = "";
-    
-    var lbl = document.getElementById("evidenceFileLabel");
-    if (lbl && lbl.childNodes[0]) lbl.childNodes[0].textContent = "📷 Seleccionar foto ";
-    
-    var fileInput = document.getElementById("evidenceFile");
-    if (fileInput) {
-      fileInput.value = "";
-      fileInput.removeAttribute("data-compressed");
-    }
-    
-    document.getElementById("evidenceModal").classList.add("open");
-    setTimeout(function(){ if(noteInput) noteInput.focus(); }, 100);
-  }
 
   function openEditEvidenceModal(ds, id){
     var key = ds + "_" + id;
@@ -5426,151 +5546,9 @@ function defaultState(){
   /* Bindear botones del modal de evidencia y proyectos */
   document.getElementById("evidenceSaveBtn").addEventListener("click", saveEvidence);
 
-  /* --- Eventos para cuando seleccionas el audio (Dos botones) --- */
-  function handleAudioSelection(file, labelId, otherInputId, otherLabelId, otherLabelText) {
-      if (file) {
-          document.querySelector("#" + labelId + " .lbl-text").textContent = "✅ " + file.name.slice(0, 20);
-          document.getElementById("classAudioStatus").textContent = "Audio listo: " + (file.size / 1024 / 1024).toFixed(2) + " MB. (Groq soporta máx 25 MB)";
-
-          /* Limpiamos el otro botón para que no haya conflictos */
-          document.getElementById(otherInputId).value = "";
-          document.querySelector("#" + otherLabelId + " .lbl-text").textContent = otherLabelText;
-      }
-  }
-
-  document.getElementById("classAudioUploadFile").addEventListener("change", function(){
-      handleAudioSelection(this.files[0], "classAudioUploadLabel", "classAudioRecordFile", "classAudioRecordLabel", "🎙️ Grabar ahora");
-  });
-
-  document.getElementById("classAudioRecordFile").addEventListener("change", function(){
-      handleAudioSelection(this.files[0], "classAudioRecordLabel", "classAudioUploadFile", "classAudioUploadLabel", "📁 Subir archivo");
-  });
-
-  /* --- Botón Cancelar --- */
-  document.getElementById("btnCancelClass").addEventListener("click", function(){
-      document.getElementById("classRecorderModal").classList.remove("open");
-      document.getElementById("classAudioUploadFile").value = "";
-      document.getElementById("classAudioRecordFile").value = "";
-      document.querySelector("#classAudioUploadLabel .lbl-text").textContent = "📁 Subir archivo";
-      document.querySelector("#classAudioRecordLabel .lbl-text").textContent = "🎙️ Grabar ahora";
-      document.getElementById("classAudioStatus").textContent = "";
-  });
-
-/* --- BOTÓN DE PROCESAR: SUBIDA LOCAL O ENLACE DIRECTO DE DRIVE --- */
-  document.getElementById("btnProcessClass").addEventListener("click", async function(){
-      var file = document.getElementById("classAudioUploadFile").files[0] || document.getElementById("classAudioRecordFile").files[0];
-      var driveFileId = null;
-
-      // SI NO HAY ARCHIVO, PREGUNTAMOS POR EL ENLACE DE DRIVE
-      if (!file) {
-          var driveLink = prompt("🎙️ No seleccionaste archivo local.\n\nSi ya subiste el audio a Google Drive manualmente, pega aquí el ENLACE COMPARTIDO del archivo:");
-          if (!driveLink) return; // El usuario canceló
-          
-          // Extraemos mágicamente el ID oculto dentro del enlace largo de Drive
-          var match = driveLink.match(/[-\w]{25,}/);
-          if (match) {
-              driveFileId = match[0];
-          } else {
-              alert("❌ Enlace inválido. Asegúrate de pegar el link correcto de Drive.");
-              return;
-          }
-      }
-
-      var btn = document.getElementById("btnProcessClass");
-      var origTxt = btn.innerHTML;
-      btn.disabled = true;
-
-      try {
-          if (!state.gasWebAppUrl) {
-              showToast("Primero configura la URL del servidor con el botón de ajustes.");
-              return;
-          }
-
-          var uploadSessionId = "audio_" + uid(); // Ticket único
-          
-          if (driveFileId) {
-              /* === FLUJO A: EL ARCHIVO YA ESTÁ EN DRIVE === */
-              btn.innerHTML = "⏳ Enviando enlace a la IA...";
-              var startRes = await fetch(state.gasWebAppUrl, {
-                  method: "POST",
-                  body: JSON.stringify({
-                      action: "start_kaggle_direct",
-                      driveFileId: driveFileId,
-                      gasUrl: state.gasWebAppUrl,
-                      sessionId: uploadSessionId
-                  })
-              });
-              var startData = await startRes.json();
-              if (startData.status !== "success") throw new Error("Error conectando con Kaggle.");
-
-          } else {
-              /* === FLUJO B: SUBIDA DESDE EL CELULAR (CHUNKS) === */
-              btn.innerHTML = "⏳ Preparando archivo...";
-              var reader = new FileReader();
-              var base64Promise = new Promise((resolve, reject) => {
-                  reader.onload = () => resolve(reader.result.split(',')[1]);
-                  reader.onerror = reject;
-                  reader.readAsDataURL(file);
-              });
-              var fullBase64 = await base64Promise;
-
-              var chunkSize = 3000000; // 3 MB por bloque
-              var totalChunks = Math.ceil(fullBase64.length / chunkSize);
-              var chunkIds = [];
-
-              for (var i = 0; i < totalChunks; i++) {
-                  btn.innerHTML = `⏳ Subiendo fragmento ${i+1}/${totalChunks}...`;
-                  var chunkData = fullBase64.substring(i * chunkSize, (i + 1) * chunkSize);
-
-                  var res = await fetch(state.gasWebAppUrl, {
-                      method: "POST",
-                      body: JSON.stringify({ action: "upload_chunk", sessionId: uploadSessionId, chunkIndex: i, chunkStr: chunkData })
-                  });
-                  var data = await res.json();
-                  if (data.status !== "success") throw new Error("Fallo al subir fragmento a Drive.");
-                  chunkIds.push(data.chunkFileId);
-              }
-
-              btn.innerHTML = "⏳ Despertando IA en Kaggle...";
-              var startRes = await fetch(state.gasWebAppUrl, {
-                  method: "POST",
-                  body: JSON.stringify({ action: "start_kaggle", chunkIds: chunkIds, gasUrl: state.gasWebAppUrl, sessionId: uploadSessionId })
-              });
-              var startData = await startRes.json();
-              if (startData.status !== "success") throw new Error("Error arrancando Kaggle.");
-          }
-
-          /* --- LIBERACIÓN DEL CELULAR --- */
-          showToast("✅ ¡Audio en proceso! Puedes cerrar la página.");
-          document.getElementById("btnCancelClass").click(); // Cerramos la ventana para que sigas trabajando
-          
-      } catch(e) {
-          alert("❌ Error:\n" + e.message);
-      } finally {
-          btn.innerHTML = origTxt;
-          btn.disabled = false;
-      }
-  });
-  
-  /* --- BOTÓN PARA CAMBIAR LA URL DE APPS SCRIPT --- */
-  var btnReset = document.getElementById("btnResetUrl");
-  if(btnReset) {
-      btnReset.addEventListener("click", function(){
-          // Te muestra la URL actual por si solo quieres corregir una letra
-          var currentUrl = state.gasWebAppUrl ? state.gasWebAppUrl : "";
-          var newUrl = prompt("🔗 Ingresa la nueva URL de Google Apps Script:", currentUrl);
-          
-          if (newUrl) {
-              state.gasWebAppUrl = newUrl.trim();
-              persist(); // Forzamos el guardado en la memoria del celular
-              showToast("✅ URL del servidor actualizada");
-          }
-      });
-  }
-  
-document.getElementById("projectNoteSaveBtn").addEventListener("click", function(){
+  document.getElementById("projectNoteSaveBtn").addEventListener("click", function(){
     document.getElementById("projectNoteModal").classList.remove("open");
-    showToast("Proyecto actualizado.");
+    renderActiveTab();
   });
 
   document.getElementById("btnAddProjectTask").addEventListener("click", function(){
@@ -5587,11 +5565,19 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     renderProjectPlanModal(pid);
     showToast("Tarea añadida al proyecto.");
   });
-  document.getElementById("projectNoteCancelBtn").addEventListener("click", function(){
-    document.getElementById("projectNoteModal").classList.remove("open");
-  });
   document.getElementById("projectNoteModal").addEventListener("click", function(e){
-    if (e.target === this) this.classList.remove("open");
+    if (e.target === this) { this.classList.remove("open"); renderActiveTab(); }
+  });
+  document.addEventListener("keydown", function(e){
+    if (e.key !== "Escape") return;
+    var projModal = document.getElementById("projectNoteModal");
+    if (projModal && projModal.classList.contains("open")) { projModal.classList.remove("open"); renderActiveTab(); return; }
+    var evidModal = document.getElementById("evidenceModal");
+    if (evidModal && evidModal.classList.contains("open")) { closeEvidenceModal(); return; }
+    var viewModal = document.getElementById("viewEvidenceModal");
+    if (viewModal && viewModal.classList.contains("open")) { closeViewEvidenceModal(); return; }
+    var followModal = document.getElementById("followPlanModal");
+    if (followModal && followModal.classList.contains("open")) { closeFollowPrompt(); }
   });
   document.getElementById("evidenceCancelBtn").addEventListener("click", closeEvidenceModal);
   document.getElementById("viewEvidenceCloseBtn").addEventListener("click", closeViewEvidenceModal);
@@ -6405,7 +6391,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     if(changed)persist();
     if(tr&&tr.status==='task'&&tr.followKey&&tr.targetLimit){
       var running=day.entries[tr.followKey],tl=state.timeLog[ds]||{},elapsed=running&&running.subId?((tl.subtasks||{})[running.subId]||0)+(now-tr.startTime)/1000:getTaskLiveSeconds(ds,tr.taskId);
-      if(running&&elapsed>=tr.targetLimit){pauseTask();playNotifAudio();showToast('Terminó la duración planificada. Comprueba la tarea y márcala cumplida cuando corresponda.');return;}
+      if(running&&elapsed>=tr.targetLimit){pauseTask();showToast('Terminó la duración planificada. Comprueba la tarea y márcala cumplida cuando corresponda.');return;}
     }
     var pending=entries.filter(function(e){return e.selected&&e.completedAt===null&&followAvailable(ds,e);});
     pending.forEach(function(entry){
@@ -6484,11 +6470,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
         renderProjectSelector(today) +
         addFormHtml(today, true) +
         renderTaskList(today) +
-      '</section>' +
-      '<section class="block">' +
-        '<button data-action="open-class-recorder" style="width:100%; background:linear-gradient(135deg, var(--ink-850), var(--ink-900)); border:1px solid var(--brass-600); color:var(--brass-300); font-family:var(--font-display); font-size:15.5px; font-weight:600; padding:15px; border-radius:var(--radius-lg); cursor:pointer; box-shadow:0 4px 12px rgba(0,0,0,0.3); transition:transform .15s; letter-spacing:0.04em;">' +
-          '🎙️ GRABAR Y RESUMIR CLASE' +
-        '</button>' +
       '</section>'
     );
   }
@@ -7597,40 +7578,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     });
   }
 
-  /* ===================== Backup: limpiar IndexedDB completamente ===================== */
-  function dbClearAll(){
-    return new Promise(function(resolve, reject){
-      if (!db){ resolve(); return; }
-      try {
-        var tx    = db.transaction("evidence", "readwrite");
-        var req   = tx.objectStore("evidence").clear();
-        tx.oncomplete = function(){ resolve(); };
-        tx.onerror    = function(){ reject(tx.error); };
-        tx.onabort    = function(){ reject(new Error("Limpieza abortada")); };
-      } catch(err){ reject(err); }
-    });
-  }
-
-  /* ===================== Backup: reinyectar evidencias en IndexedDB ===================== */
-  function dbBulkWrite(entriesObj){
-    return new Promise(function(resolve, reject){
-      if (!db || !entriesObj){ resolve(); return; }
-      var keys = Object.keys(entriesObj);
-      if (!keys.length){ resolve(); return; }
-      try {
-        /* Una sola transacción para todo el lote: evita abrir/cerrar cientos de transacciones */
-        var tx    = db.transaction("evidence", "readwrite");
-        var store = tx.objectStore("evidence");
-        for (var i = 0; i < keys.length; i++){
-          store.put(entriesObj[keys[i]], keys[i]);
-        }
-        tx.oncomplete = function(){ resolve(); };
-        tx.onerror    = function(){ reject(tx.error); };
-        tx.onabort    = function(){ reject(new Error("Transacción de restauración abortada")); };
-      } catch(err){ reject(err); }
-    });
-  }
-
   /* ===================== Backup: extraer año de clave "YYYY-MM-DD_..." o "project_..." ===================== */
   function extractYearFromKey(key){
     if (!key) return "sin-fecha";
@@ -8110,6 +8057,7 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     var st = backup.state;
     if(st.coins&&st.coins.followPenaltyDue!==undefined&&(!Number.isFinite(st.coins.followPenaltyDue)||st.coins.followPenaltyDue<0))throw new Error("Penalizaciones pendientes inválidas.");
     if(st.emergencyStops!==undefined)validateEmergencyStops(st.emergencyStops);
+    if(st.emergencyFlow!==undefined&&st.emergencyFlow!==null)validateEmergencyFlow(st.emergencyFlow);
     if(st.studySessions!==undefined)validateStudySessions(st.studySessions);
     if(st.follow!==undefined)validateFollowState(st.follow);
     if(st.coins&&st.coins.loans!==undefined)validateLoans(st.coins.loans);
@@ -8609,7 +8557,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     if(action==="follow-later"){closeFollowPrompt();return;}
     if (action === "commerce-buy") { if(buyRpgItem(el.getAttribute("data-rpg-buy")))renderActiveTab();return; }
     if (action === "commerce-use") { useRpgItem(el.getAttribute("data-rpg-use"));return; }
-    if (action === "open-legacy-shop") { openShop();return; }
     if (action === "claim-welcome") { claimWelcomePack(Number(el.getAttribute("data-day"))); return; }
     if (action === "drive-keep-local") { keepLocalDriveVersion(); return; }
     if (action === "show-recovery") { showRecoveryPoints().catch(function(e){ setBackupStatus("error", e.message); }); return; }
@@ -8727,19 +8674,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
           persist(); renderActiveTab();
           if(tt.done)creditCompletionCoins(todayStr(),tt.id);
         }
-      }
-
-    } else if (action === "add-proj-subtask"){
-      var apsDs = el.getAttribute("data-date");
-      var apsPid = el.getAttribute("data-id");
-      var apsText = prompt("Nombre de la nueva tarea para el proyecto:");
-      if (!apsText || !apsText.trim()) return;
-      var apsP = state.projects.find(function(x){ return x.id === apsPid; });
-      if (apsP) {
-        if (!apsP.tasks) apsP.tasks = [];
-        apsP.tasks.push({ id: uid(), text: apsText.trim(), done: false, createdAt: apsDs });
-        persist(); renderActiveTab();
-        showToast("Tarea añadida al proyecto.");
       }
 
     } else if (action === "delete-project-task"){
@@ -9064,9 +8998,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
     } else if (action === "open-roulette"){
       openRoulette();
 
-    } else if (action === "open-class-recorder"){
-      document.getElementById("classRecorderModal").classList.add("open");
-
     } else if (action === "play-task"){
       playTask(el.getAttribute("data-date"), el.getAttribute("data-id"));
 
@@ -9084,15 +9015,6 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
 
     } else if (action === "toggle-cognitive"){
       toggleDifficulty("cognitive");
-
-    } else if (action === "open-shop"){
-      openShopModal();
-
-    } else if (action === "close-shop"){
-      closeShop();
-
-    } else if (action === "shop-buy"){
-      buyShopItem(el.getAttribute("data-item"));
     }
   });
 
@@ -9200,6 +9122,36 @@ document.getElementById("projectNoteSaveBtn").addEventListener("click", function
       return;
     }
   });
+
+  /* Coordinador único de visibilidad: guarda tiempo antes de sincronizar con Drive. */
+  function handleVisibilityChange(){
+    if (document.visibilityState === "hidden") {
+      TrustedClock.save();
+      if (dataReady && !window.isImportingBackup) {
+        flushTime();
+        persist();
+      }
+      if (bitacora_needs_sync) autoSyncToDrive();
+    } else if (document.visibilityState === "visible") {
+      TrustedClock.sync();
+      retryRealAudioIfNeeded();
+      if (audioCtx && audioUnlocked && audioCtx.state !== "running") {
+        audioCtx.resume().then(syncTrainAudio).catch(function(){});
+      }
+      if (dataReady && !window.isImportingBackup) {
+        silentTokenRenew();
+        checkForRemoteUpdates();
+        studyDismissed = {};
+        settleStudies();
+        followPromptDue = true;
+        followTick();
+        reconcileNativeAcrossTabs();
+        maybeRefreshCalendarToken();
+        queueCalendarSync();
+      }
+    }
+  }
+  document.addEventListener("visibilitychange", handleVisibilityChange);
 
   /* ===================== Arranque ===================== */
   init();

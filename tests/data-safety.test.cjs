@@ -40,12 +40,17 @@ function openApp(){
       uploadDriveBackup,autoRestoreFromDrive,keepLocalDriveVersion,periodSummary,openAIPlanPreview,validateAIPlan,
       generateAIPlan,todayStr,addDays,render,renderEstadisticas,resetAll,showRecoveryPoints,
       WELCOME_PACKS,welcomeAvailability,claimWelcomePack,renderWelcomeRewards,
-      creditCompletionCoins,creditTaskCoins,completionTask,autoMarkSubtaskDone,
+      creditCompletionCoins,creditTaskCoins,completionTask,
       activateEmergency,resumeEmergency,emergencyActive,emergencyWordCount,
+      startEmergencyColdShower,tickEmergencyFlow,submitEmergencyContract,chooseKeepSystemActive,cancelEmergencyFlow,emergencyFlowActive,
+      setEmergencyColdShowerSec(s){EMERGENCY_COLD_SHOWER_SEC=s;},
+      handleVisibilityChange,
+      TrustedClock,
+      setAutoSync(fn){autoSyncToDrive=fn;},
       tickCoins,updateLiveTimers,flushTime,getThinkingLiveSeconds,getTaskLiveSeconds,renderMasterSwitch,useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,buyShopItem,
       setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
       setWelcomeDay(fn){welcomeDay=fn;},setWelcomeCommit(fn){commitWelcomeGrant=fn;},
-      rpgState,xpForLevel,getLevelFromXp,addXp,getHabitDailyReward,payHabitStreakReward,habitStreak,checkHabitShields,triggerTraversalAudit,buyRpgItem,useCondenser,consumeReroll,useCoin,openShopModal,toggleDifficulty,markDone,unmarkDone,earnFromTaskSeconds,playTask,nowMs,
+      rpgState,xpForLevel,getLevelFromXp,addXp,getHabitDailyReward,payHabitStreakReward,habitStreak,checkHabitShields,triggerTraversalAudit,buyRpgItem,consumeReroll,useCoin,openShopModal,toggleDifficulty,markDone,unmarkDone,earnFromTaskSeconds,playTask,nowMs,
       get state(){return state;},get dirty(){return bitacora_needs_sync;},get ready(){return dataReady;},
       get revision(){return localRevision;},get conflict(){return syncConflict;},get saveFailed(){return localSaveFailed;},
       async seed(patch={}){await initDB();state=Object.assign(defaultState(),patch);state.tracking.autoStartEnabled=false;dataReady=true;await persist();render();},
@@ -70,7 +75,7 @@ test('startup and task submission preserve existing mobile controls and persist 
   for(const tab of ['calendario','habitos','proyectos','estadisticas','evidencias','hoy']){
     w.document.querySelector(`[data-tab="${tab}"]`).click();assert.ok(w.document.querySelector('#app').textContent.trim());
   }
-  assert.ok(w.document.querySelector('[data-action="open-class-recorder"]'));
+  assert.equal(w.document.querySelector('[data-action="open-class-recorder"]'),null);
   assert.ok(w.document.querySelector('[data-action="toggle-master"]'));
   const task=w.document.querySelector('form[data-action="add-task"]'), focus=w.document.querySelector('.master-switch-panel');
   assert.ok(focus.compareDocumentPosition(task)&w.Node.DOCUMENT_POSITION_FOLLOWING);
@@ -1179,7 +1184,8 @@ test('daily project selection adds all active projects independently, preserving
   await a.seed({
     projects:[project('late',prior),project('near',ds),project('later',a.addDays(ds,2)),project('finished',ds,'completed')],
     selectedProjectByDate:{[ds]:'near',[prior]:'later'},
-    oneoff:[{id:'ordinary',text:'Tarea normal',date:ds}]
+    oneoff:[{id:'ordinary',text:'Tarea normal',date:ds}],
+    tracking:{status:'thinking',startTime:Date.now(),sessionEndsAt:Date.now()+3600000}
   });
   const choice=id=>w.document.querySelector('[data-action="select-project"][data-id="'+id+'"]');
   const taskIds=date=>plain(a.getTasksForDate(date).filter(t=>t.type==='project-task').map(t=>t.id));
@@ -1294,18 +1300,95 @@ test('emergency during study preserves its receipt without awarding unworked tim
   assert.equal(a.state.oneoff.length,0);a.validateBackup(await a.buildMasterBackupJSON());
 }));
 
-test('emergency modal validates and stores evidence through the actual controls, then exposes reactivation',()=>fixture(async({w,a})=>{
-  const now=a.nowMs();await a.seed({tracking:{status:'thinking',startTime:now-10000,sessionEndsAt:now+3600000}});
+test('emergency modal runs cold shower task, validates signed contract, supports keeping active or shutting down, and exposes reactivation',()=>fixture(async({w,a})=>{
+  let now=a.nowMs();const ds=a.todayStr();
+  await a.seed({oneoff:[{id:'work1',text:'Trabajo previo',date:ds}],coins:{balance:10},tracking:{status:'task',taskId:'work1',taskDs:ds,startTime:now-60000,sessionEndsAt:now+3600000}});
+  a.setNow(()=>now);
   const d=w.document,form=d.getElementById('emergencyForm');
-  d.getElementById('emergencyButton').click();assert.ok(d.getElementById('emergencyModal').classList.contains('open'));
-  d.getElementById('emergencyReason').value='Muy corto';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
-  assert.match(d.getElementById('emergencyError').textContent,/5 palabras/);assert.equal(a.emergencyActive(),false);
-  d.getElementById('emergencyReason').value='Necesito atender una emergencia en casa';form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+
+  // Paso 1: iniciar y cancelar limpia la tarea temporal y su límite sin apagar el sistema
+  d.getElementById('emergencyButton').click();
+  assert.ok(d.getElementById('emergencyModal').classList.contains('open'));
+  assert.equal(d.getElementById('emergencyStepTask').hidden,false);
+  assert.equal(d.getElementById('emergencyStepContract').hidden,true);
+  assert.equal(a.emergencyFlowActive().durationSec,600);
+  const firstColdId=a.emergencyFlowActive().taskId;
+  assert.equal(a.state.timeLog[ds].taskLimits[firstColdId],600);
+  assert.equal(a.state.tracking.status,'task');
+  assert.equal(a.state.oneoff.at(-1).text,'🚿 Baño de agua fría');
+  assert.equal(a.state.timeLog[ds].tasks.work1,60);
+  d.getElementById('emergencyAbortTask').click();
+  assert.equal(a.emergencyFlowActive(),null);
+  assert.equal(a.emergencyActive(),false);
+  assert.equal(a.state.oneoff.length,1);
+  assert.equal(a.state.timeLog[ds].taskLimits[firstColdId],undefined);
+  assert.equal(a.state.tracking.status,'thinking');
+
+  // Volver a iniciar, ocultar la ventana y comprobar que el contrato se abre solo al cumplir los 10 min
+  d.getElementById('emergencyButton').click();
+  const coldTaskId=a.emergencyFlowActive().taskId;
+  d.getElementById('emergencyHideTask').click();
+  assert.equal(d.getElementById('emergencyModal').classList.contains('open'),false);
+  now+=600000;a.tickEmergencyFlow();
+  assert.equal(a.emergencyFlowActive().step,'contract');
+  assert.equal(d.getElementById('emergencyModal').classList.contains('open'),true);
+  assert.equal(d.getElementById('emergencyStepContract').hidden,false);
+  assert.equal(d.getElementById('emergencyConfirm').hidden,true);
+
+  // Validaciones del contrato: checkbox, firma y motivo >= 5 palabras
+  d.getElementById('emergencySignContract').click();
+  assert.match(d.getElementById('emergencyError').textContent,/casilla/);
+  d.getElementById('emergencyContractCheck').checked=true;
+  d.getElementById('emergencySignature').value='Jo';
+  d.getElementById('emergencySignContract').click();
+  assert.match(d.getElementById('emergencyError').textContent,/firma/);
+  d.getElementById('emergencySignature').value='Juan Pérez';
+  d.getElementById('emergencySignature').dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.match(d.getElementById('emergencySignaturePreview').textContent,/Juan Pérez/);
+  d.getElementById('emergencyReason').value='Muy corto';
+  d.getElementById('emergencySignContract').click();
+  assert.match(d.getElementById('emergencyError').textContent,/5 palabras/);
+  assert.equal(a.emergencyActive(),false);
+
+  // Avanzar al Paso 3 (pausa psicológica) y elegir mantener el sistema activo
+  d.getElementById('emergencyReason').value='Necesito atender una emergencia en casa';
+  d.getElementById('emergencySignContract').click();
+  assert.equal(a.emergencyFlowActive().step,'reflection');
+  assert.equal(d.getElementById('emergencyStepReflection').hidden,false);
+  assert.match(d.getElementById('emergencyReflectionQuote').textContent,/emergencia en casa/);
+  d.getElementById('emergencyKeepActive').click();
+  while(a.emergencyFlowActive())await wait();
+  assert.equal(a.emergencyActive(),false);
+  assert.equal(a.state.log[ds][coldTaskId],true);
+  assert.equal(a.state.coins.balance,10);
+  const keptEvidence=JSON.parse(await a.dbGet(ds+'_'+coldTaskId));
+  assert.match(keptEvidence.note,/Juan Pérez/);
+  assert.match(keptEvidence.note,/mantener el sistema activo/);
+
+  // Repetir el ciclo y esta vez confirmar el apagado real de emergencia en el Paso 3
+  d.getElementById('emergencyButton').click();
+  now+=600000;a.tickEmergencyFlow();
+  d.getElementById('emergencyContractCheck').checked=true;
+  d.getElementById('emergencySignature').value='Juan Pérez';
+  d.getElementById('emergencyReason').value='Emergencia médica familiar requiere salir ahora';
+  d.getElementById('emergencySignContract').click();
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
   while(d.getElementById('emergencyConfirm').disabled)await wait();
-  assert.equal(a.emergencyActive(),true);assert.equal(d.querySelector('[data-action="toggle-auto-start"]').disabled,true);
-  d.getElementById('emergencyButton').click();assert.match(d.getElementById('emergencyLastEvidence').textContent,/emergencia en casa/);
-  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));while(d.getElementById('emergencyConfirm').disabled)await wait();
-  assert.equal(a.emergencyActive(),false);assert.equal(d.querySelector('[data-action="toggle-master"]').disabled,false);
+  assert.equal(a.emergencyActive(),true);
+  assert.equal(a.state.emergencyStops[0].contractSignedBy,'Juan Pérez');
+  assert.ok(a.state.emergencyStops[0].coldShowerCompletedAt);
+  assert.equal(d.querySelector('[data-action="toggle-auto-start"]').disabled,true);
+  const backup=await a.buildMasterBackupJSON();a.validateBackup(backup);
+  assert.throws(()=>a.validateBackup({...backup,state:{...backup.state,emergencyStops:[{startedAt:now,reason:'Emergencia médica familiar requiere salir ahora',resumedAt:null,contractSignedBy:'x'}]}}),/Firma/);
+
+  // Reactivación muestra firma y evidencia en el historial
+  d.getElementById('emergencyButton').click();
+  assert.match(d.getElementById('emergencyLastEvidence').textContent,/Emergencia médica familiar/);
+  assert.match(d.getElementById('emergencyLastEvidence').textContent,/Juan Pérez/);
+  form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
+  while(d.getElementById('emergencyConfirm').disabled)await wait();
+  assert.equal(a.emergencyActive(),false);
+  assert.equal(d.querySelector('[data-action="toggle-master"]').disabled,false);
 }));
 
 test('follow deadlines during emergency stay pending without execution or a new penalty',()=>fixture(async({a})=>{
@@ -1318,3 +1401,107 @@ test('follow deadlines during emergency stay pending without execution or a new 
   assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
   assert.equal(day.entries[key].time,'11:00');
 }));
+
+test('static HTML body has balanced div tags with no orphan closing divs',()=>{
+  const bodyStart=source.indexOf('<body>');
+  const scriptStart=source.indexOf('<script>',bodyStart);
+  const staticBody=source.slice(bodyStart,scriptStart);
+  let depth=0;
+  for(const line of staticBody.split('\n')){
+    depth+=(line.match(/<div\b/g)||[]).length-(line.match(/<\/div>/g)||[]).length;
+    assert.ok(depth>=0,'div depth must never go negative: '+line.trim());
+  }
+  assert.equal(depth,0,'static HTML divs must be balanced');
+});
+
+test('playTask rejects inactive sessions and restarted Web task limits add onto elapsed time',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr();
+  let now=Date.now();
+  a.setNow(()=>now);
+  await a.seed({oneoff:[{id:'t1',text:'Estudiar',date:ds}],tracking:{status:'inactive',taskId:null,taskDs:null,startTime:null,sessionEndsAt:null,sessionHours:null}});
+  a.playTask(ds,'t1',null,60);
+  assert.equal(a.state.tracking.status,'inactive');
+
+  a.state.tracking={status:'thinking',taskId:null,taskDs:null,startTime:now,sessionEndsAt:now+7200000,autoStartEnabled:false};
+  a.state.timeLog[ds]={thinking:0,tasks:{t1:1200},subtasks:{},taskLimits:{t1:900}};
+  w.prompt=()=>'10';
+  a.playTask(ds,'t1',null);
+  assert.equal(a.state.tracking.status,'task');
+  assert.equal(a.state.tracking.targetLimit,1800);
+  now+=5000;
+  a.updateLiveTimers();
+  assert.equal(a.state.tracking.status,'task');
+}));
+
+test('visibilitychange flushes active task time and persists before autoSyncToDrive runs',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr();
+  let now=Date.now();
+  a.setNow(()=>now);
+  await a.seed({oneoff:[{id:'work',text:'Enfoque',date:ds}],tracking:{status:'task',taskId:'work',taskDs:ds,startTime:now,sessionEndsAt:now+3600000}});
+  now+=45000;
+  let flushedBeforeSync=null;
+  a.setAutoSync(()=>{flushedBeforeSync=a.state.timeLog[ds]?.tasks?.work||0;});
+  Object.defineProperty(w.document,'visibilityState',{configurable:true,value:'hidden'});
+  a.handleVisibilityChange();
+  assert.equal(flushedBeforeSync,45);
+}));
+
+test('projectNoteModal auto-saves tasks and closes with Listo button without cancel button',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr();
+  await a.seed({projects:[{id:'p1',text:'Proyecto Prueba',createdAt:ds,deadline:ds,status:'active',tasks:[]}]});
+  w.document.querySelector('.nav-btn[data-tab="proyectos"]').click();
+  w.document.querySelector('[data-action="plan-project"][data-id="p1"]').click();
+  assert.ok(w.document.getElementById('projectNoteModal').classList.contains('open'));
+  assert.equal(w.document.getElementById('projectNoteCancelBtn'),null);
+  assert.equal(w.document.getElementById('projectNoteSaveBtn').textContent,'Listo');
+  w.document.getElementById('newProjectTaskInput').value='Tarea auto-guardada';
+  w.document.getElementById('btnAddProjectTask').click();
+  assert.equal(a.state.projects[0].tasks.length,1);
+  assert.equal(a.state.projects[0].tasks[0].text,'Tarea auto-guardada');
+  w.document.getElementById('projectNoteSaveBtn').click();
+  assert.equal(w.document.getElementById('projectNoteModal').classList.contains('open'),false);
+}));
+
+test('auto-start fires in the morning on Android without waiting for a native gesture even when external time APIs fail',()=>fixture(async({w,a})=>{
+  const now=new Date(2026,11,23,7,52,0,0).getTime();
+  const sixAm=new Date(2026,11,23,6,0,0,0).getTime();
+  const today='2026-12-23',yesterday='2026-12-22';
+  await a.seed({tracking:{status:'inactive',taskId:null,taskDs:null,startTime:null,sessionEndsAt:null,autoStartEnabled:false,lastAutoStartDs:yesterday}});
+  w.localStorage.setItem('bitacora_alarm_device','android');
+  a.setNow(()=>now);
+  a.state.tracking.autoStartEnabled=true;
+  a.updateLiveTimers();
+  assert.equal(a.state.tracking.status,'thinking');
+  assert.equal(a.state.tracking.lastAutoStartDs,today);
+  assert.equal(a.nativeWaiting(),false);
+  assert.equal(a.state.tracking.startTime,sixAm);
+  assert.ok(a.state.tracking.sessionEndsAt>now);
+}));
+
+test('TrustedClock adopts device time while inactive when offline, but refuses forward jump during an active session',async()=>{
+  const stale=Date.now()-10*3600*1000;
+  const {JSDOM}=require('jsdom');
+  const {IDBFactory}=require('fake-indexeddb');
+  const fs=require('node:fs'),path=require('node:path');
+  const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');
+  const dom=new JSDOM(html,{url:'https://bitacora.test/',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window;
+  w.localStorage.setItem('bitacora_trusted_time',String(stale));
+  w.indexedDB=new IDBFactory();w.structuredClone=structuredClone;
+  w.fetch=async()=>{throw new Error('offline');};
+  w.AbortController=AbortController;w.Response=Response;w.alert=()=>{};w.confirm=()=>true;w.prompt=()=>null;
+  const script=[...w.document.querySelectorAll('script')].at(-1).textContent;
+  w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();','window.tcApi={TrustedClock,initDB,defaultState,get state(){return state;},setState(s){state=s;}};'));
+  try{
+    w.tcApi.setState(Object.assign(w.tcApi.defaultState(),{tracking:{status:'thinking',taskId:null,taskDs:null,startTime:stale,sessionEndsAt:stale+3600000}}));
+    const beforeActive=w.tcApi.TrustedClock.now();
+    assert.ok(Date.now()-beforeActive>9*3600*1000);
+    w.tcApi.TrustedClock.adoptDeviceClockIfIdle();
+    assert.ok(Math.abs(w.tcApi.TrustedClock.now()-beforeActive)<2000);
+    w.tcApi.state.tracking.status='inactive';
+    w.tcApi.TrustedClock.adoptDeviceClockIfIdle();
+    assert.ok(Math.abs(w.tcApi.TrustedClock.now()-Date.now())<5000);
+  }finally{w.close();}
+});
+
+

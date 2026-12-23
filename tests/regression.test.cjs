@@ -29,6 +29,8 @@ const instrumented = source.replace('  /* ===================== Arranque =======
     setNativeLaunch(fn){launchNativeTimer=fn;},
     useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,useCoin,buyShopItem,updateLiveTimers,tickCoins,markDone,unmarkDone,creditCompletionCoins,
     setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
+    setEmergencyColdShowerSec(s){EMERGENCY_COLD_SHOWER_SEC=s;},
+    tickEmergencyFlow,emergencyFlowActive,
     setWelcomeDay(fn){welcomeDay=fn;},
     todayStr, addDays, render, renderEstadisticas,
     get state(){return state;}, get dirty(){return bitacora_needs_sync;},
@@ -87,7 +89,7 @@ test('startup, mobile navigation, daily task persistence, original controls',asy
   await page.locator('form[data-action="add-task"] button[type="submit"]').click();
   await page.waitForFunction(async()=>JSON.parse(await appTest.storageGet('bitacora-app-data')).oneoff.some(t=>t.text==='Leer con la familia'));
   assert.match(await page.locator('#app').innerText(),/Leer con la familia/);
-  assert.equal(await page.locator('[data-action="open-class-recorder"]').count(),1);
+  assert.equal(await page.locator('[data-action="open-class-recorder"]').count(),0);
   assert.equal(await page.locator('[data-action="toggle-master"]').count(),1);
   const order=await page.evaluate(()=>{
     const task=document.querySelector('form[data-action="add-task"]');const focus=document.querySelector('.master-switch-panel');
@@ -716,14 +718,42 @@ test('mobile project dropdown keeps multiple selections, collapses and works acr
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
 
-test('mobile emergency button validates evidence, stays off after reload and allows deliberate reactivation',async()=>withPage(async page=>{
-  await page.evaluate(async()=>{const now=Date.now();await appTest.seed({tracking:{status:'thinking',startTime:now-60000,sessionEndsAt:now+3600000},coins:{balance:6}});appTest.state.tracking.autoStartEnabled=true;await appTest.persist();});
+test('mobile emergency button runs cold shower, signed contract, psychological reflection, stays off after reload and allows reactivation',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{const now=Date.now();await appTest.seed({tracking:{status:'thinking',startTime:now-60000,sessionEndsAt:now+3600000},coins:{balance:6}});appTest.state.tracking.autoStartEnabled=true;appTest.setEmergencyColdShowerSec(1);await appTest.persist();});
   await page.locator('#emergencyButton').click();
+  await page.waitForSelector('#emergencyStepTask:not([hidden])');
+  assert.match(await page.locator('#emergencyStepper').innerText(),/Paso 1 de 3/i);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.waitForSelector('#emergencyStepContract:not([hidden])',{timeout:5000});
+  assert.match(await page.locator('#emergencyStepper').innerText(),/Paso 2 de 3/i);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.locator('#emergencySignContract').click();
+  await page.waitForFunction(()=>document.getElementById('emergencyError').textContent.includes('casilla'));
+  await page.locator('#emergencyContractCheck').check();
+  await page.locator('#emergencySignature').fill('Ana Bolivia');
   await page.locator('#emergencyReason').fill('Muy corto');
-  await page.locator('#emergencyConfirm').click();
+  await page.locator('#emergencySignContract').click();
   await page.waitForFunction(()=>document.getElementById('emergencyError').textContent.includes('5 palabras'));
-  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');
   await page.locator('#emergencyReason').fill('Tengo una emergencia familiar que atender');
+  await page.locator('#emergencySignContract').click();
+  await page.waitForSelector('#emergencyStepReflection:not([hidden])');
+  assert.match(await page.locator('#emergencyReflectionQuote').innerText(),/emergencia familiar/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  // Primero probar la salida psicológica: mantener el sistema activo
+  await page.locator('#emergencyKeepActive').click();
+  await page.waitForFunction(()=>!document.getElementById('emergencyModal').classList.contains('open'));
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'thinking');
+  assert.equal(await page.locator('#emergencyButton').getAttribute('aria-pressed'),'false');
+
+  // Repetir y esta vez confirmar apagado real de emergencia
+  await page.locator('#emergencyButton').click();
+  await page.waitForSelector('#emergencyStepContract:not([hidden])',{timeout:5000});
+  await page.locator('#emergencyContractCheck').check();
+  await page.locator('#emergencySignature').fill('Ana Bolivia');
+  await page.locator('#emergencyReason').fill('Tengo una emergencia familiar que atender');
+  await page.locator('#emergencySignContract').click();
+  await page.waitForSelector('#emergencyStepReflection:not([hidden])');
   await page.locator('#emergencyConfirm').click();
   await page.waitForFunction(()=>document.getElementById('emergencyButton').getAttribute('aria-pressed')==='true'&&!document.getElementById('emergencyModal').classList.contains('open'));
   assert.match(await page.locator('#emergencyStatus').innerText(),/bloqueado/);
@@ -733,6 +763,7 @@ test('mobile emergency button validates evidence, stays off after reload and all
   assert.equal(await page.locator('[data-action="toggle-auto-start"]').isDisabled(),true);
   await page.locator('#emergencyButton').click();
   assert.match(await page.locator('#emergencyLastEvidence').innerText(),/emergencia familiar/);
+  assert.match(await page.locator('#emergencyLastEvidence').innerText(),/Ana Bolivia/);
   await page.locator('#emergencyConfirm').click();
   await page.waitForFunction(()=>document.getElementById('emergencyButton').getAttribute('aria-pressed')==='false');
   assert.equal(await page.evaluate(()=>appTest.state.tracking.autoStartEnabled),true);
