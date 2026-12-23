@@ -202,6 +202,24 @@
     color-scheme:dark;
   }
   .add-form input[type="text"]::placeholder{color:var(--text-faint);}
+  .task-creator{margin-bottom:16px;}
+  .task-creator .add-form{margin-bottom:8px;}
+  .task-suggestions-wrap{margin-top:4px;}
+  .task-suggestions-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+  .task-suggestions-toggle{display:inline-flex;align-items:center;gap:6px;background:var(--ink-850);border:1px solid var(--ink-700);color:var(--brass-300);font:inherit;font-size:12px;font-weight:600;padding:7px 11px;border-radius:8px;cursor:pointer;min-height:36px;}
+  .task-suggestions-toggle[aria-expanded="true"]{border-color:var(--brass-600);background:rgba(201,151,74,.1);}
+  .task-suggestions-hint{font-size:11px;color:var(--text-faint);}
+  .task-suggestions-list{margin-top:8px;border:1px solid var(--ink-700);border-radius:10px;background:var(--ink-850);max-height:240px;overflow-y:auto;padding:6px;display:flex;flex-direction:column;gap:5px;}
+  .task-suggestions-list[hidden]{display:none;}
+  .task-suggestion-row{display:flex;align-items:center;gap:6px;min-width:0;}
+  .task-suggestion-pick{flex:1;min-width:0;text-align:left;background:var(--ink-800-solid);border:1px solid var(--ink-700);color:var(--text-light);border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;overflow-wrap:anywhere;}
+  .task-suggestion-pick:hover,.task-suggestion-pick:focus-visible{border-color:var(--brass-600);outline:none;}
+  .task-suggestion-text{min-width:0;overflow-wrap:anywhere;}
+  .task-suggestion-meta{font-family:var(--font-mono);font-size:10px;color:var(--text-muted);white-space:nowrap;flex:none;}
+  .task-suggestion-play{min-width:38px;min-height:40px;border-radius:8px;border:1px solid var(--brass-600);background:rgba(201,151,74,.14);color:var(--brass-300);cursor:pointer;flex:none;font-size:12px;}
+  .task-suggestion-del{min-width:34px;min-height:40px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--text-faint);cursor:pointer;flex:none;font-size:16px;line-height:1;}
+  .task-suggestion-del:hover,.task-suggestion-del:focus-visible{color:var(--missed);outline:none;}
+  .task-suggestions-empty{padding:8px 10px;font-size:12px;color:var(--text-muted);text-align:center;}
   .repeat-toggle{
     display:flex; align-items:center; gap:6px;
     font-size:12px; color:var(--text-muted);
@@ -4577,17 +4595,135 @@ function defaultState(){
     renderActiveTab();
   }
 
+  function normalizeTaskKey(text){
+    return String(text || "").trim().replace(/\s+/g, " ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+  }
+  function validateSavedTasks(rows){
+    if(!Array.isArray(rows))throw new Error("Lista de tareas guardadas inválida.");
+    rows.forEach(function(item){
+      if(!isRecord(item)||typeof item.text!=="string"||!item.text.trim()||item.text.length>120||!Number.isFinite(item.uses)||item.uses<1||!Number.isFinite(item.lastUsedAt)||item.lastUsedAt<0){
+        throw new Error("Hay tareas guardadas con formato inválido.");
+      }
+    });
+  }
+  function validateHiddenTaskSuggestions(rows){
+    if(!Array.isArray(rows))throw new Error("Lista de sugerencias ocultas inválida.");
+    rows.forEach(function(k){
+      if(typeof k!=="string"||k.length>160)throw new Error("Hay sugerencias ocultas inválidas.");
+    });
+  }
+  function rememberSavedTask(text){
+    text = String(text || "").trim().slice(0, 120);
+    if (!text) return;
+    var key = normalizeTaskKey(text);
+    if (!key) return;
+    if (!Array.isArray(state.savedTasks)) state.savedTasks = [];
+    if (!Array.isArray(state.hiddenTaskSuggestions)) state.hiddenTaskSuggestions = [];
+    state.hiddenTaskSuggestions = state.hiddenTaskSuggestions.filter(function(k){ return k !== key; });
+    var existing = state.savedTasks.find(function(item){ return normalizeTaskKey(item.text) === key; });
+    var at = nowMs();
+    if (existing){
+      existing.text = text;
+      existing.uses = (Number(existing.uses) || 1) + 1;
+      existing.lastUsedAt = Math.max(Number(existing.lastUsedAt) || 0, at);
+    } else {
+      state.savedTasks.push({ text: text, uses: 1, lastUsedAt: at });
+    }
+    if (state.savedTasks.length > 200){
+      state.savedTasks.sort(function(a, b){ return (b.lastUsedAt || 0) - (a.lastUsedAt || 0); });
+      state.savedTasks = state.savedTasks.slice(0, 200);
+    }
+  }
+  function forgetSavedTask(text){
+    var key = normalizeTaskKey(text);
+    if (!key) return false;
+    if (!Array.isArray(state.savedTasks)) state.savedTasks = [];
+    if (!Array.isArray(state.hiddenTaskSuggestions)) state.hiddenTaskSuggestions = [];
+    state.savedTasks = state.savedTasks.filter(function(item){ return normalizeTaskKey(item.text) !== key; });
+    if (state.hiddenTaskSuggestions.indexOf(key) === -1) state.hiddenTaskSuggestions.push(key);
+    persist();
+    return true;
+  }
+  function getTaskSuggestions(query, ds){
+    var hidden = new Set(Array.isArray(state.hiddenTaskSuggestions) ? state.hiddenTaskSuggestions : []);
+    var map = new Map();
+    (Array.isArray(state.savedTasks) ? state.savedTasks : []).forEach(function(item){
+      var key = normalizeTaskKey(item && item.text);
+      if (!key || hidden.has(key)) return;
+      map.set(key, {
+        text: item.text.trim(),
+        key: key,
+        uses: Math.max(1, Number(item.uses) || 1),
+        lastUsedAt: Number(item.lastUsedAt) || 0,
+        pendingToday: false
+      });
+    });
+    var historyCounts = new Map();
+    (Array.isArray(state.oneoff) ? state.oneoff : []).forEach(function(o){
+      if (!o || o.isEmergencyTask || !o.text) return;
+      var key = normalizeTaskKey(o.text);
+      if (!key || hidden.has(key)) return;
+      historyCounts.set(key, (historyCounts.get(key) || 0) + 1);
+      var approxAt = /^\d{4}-\d{2}-\d{2}$/.test(o.date || "") ? strToDate(o.date).getTime() : 0;
+      var entry = map.get(key);
+      if (!entry){
+        map.set(key, {
+          text: String(o.text).trim().slice(0, 120),
+          key: key,
+          uses: 1,
+          lastUsedAt: approxAt,
+          pendingToday: false
+        });
+      } else {
+        if (approxAt > entry.lastUsedAt) entry.lastUsedAt = approxAt;
+      }
+    });
+    historyCounts.forEach(function(count, key){
+      var entry = map.get(key);
+      if (entry && count > entry.uses) entry.uses = count;
+    });
+    if (ds){
+      (Array.isArray(state.oneoff) ? state.oneoff : []).forEach(function(o){
+        if (!o || o.date !== ds || o.isEmergencyTask) return;
+        var key = normalizeTaskKey(o.text);
+        var entry = map.get(key);
+        if (entry && getStatus(ds, o.id) !== "done") entry.pendingToday = true;
+      });
+    }
+    var q = normalizeTaskKey(query);
+    var list = Array.from(map.values());
+    if (q){
+      list = list.filter(function(item){ return item.key.indexOf(q) !== -1; });
+      list.sort(function(a, b){
+        var aStarts = a.key.indexOf(q) === 0 ? 0 : 1;
+        var bStarts = b.key.indexOf(q) === 0 ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        if (b.uses !== a.uses) return b.uses - a.uses;
+        return b.lastUsedAt - a.lastUsedAt;
+      });
+    } else {
+      list.sort(function(a, b){
+        if (b.uses !== a.uses) return b.uses - a.uses;
+        return b.lastUsedAt - a.lastUsedAt;
+      });
+    }
+    return list;
+  }
+
   function addTask(text, date, repeat){
     text = (text || "").trim();
-    if (!text) return;
+    if (!text) return null;
+    var id = uid();
     if (repeat){
-      state.habits.push({ id:uid(), text:text, createdAt:date });
+      state.habits.push({ id:id, text:text, createdAt:date });
     } else {
-      state.oneoff.push({ id:uid(), text:text, date:date });
+      state.oneoff.push({ id:id, text:text, date:date });
+      rememberSavedTask(text);
     }
     persist();
     renderActiveTab();
     showToast(repeat ? "Hábito agregado." : "Tarea agregada.");
+    return id;
   }
 
   function deleteOneoff(id){
@@ -5851,13 +5987,113 @@ function defaultState(){
     var repeatField = withRepeat
       ? '<label class="repeat-toggle"><input type="checkbox" name="repeat" /> Repetir cada día</label>'
       : "";
+    var savedCount = getTaskSuggestions("", date).length;
     return (
-      '<form class="add-form" data-action="add-task" data-date="' + date + '">' +
-        '<input type="text" name="text" placeholder="¿Qué tarea quieres cumplir?" maxlength="120" required />' +
-        repeatField +
-        '<button type="submit" class="primary">Agregar</button>' +
-      '</form>'
+      '<div class="task-creator" data-date="' + date + '" data-manual-open="false">' +
+        '<form class="add-form" data-action="add-task" data-date="' + date + '">' +
+          '<input type="text" name="text" autocomplete="off" placeholder="Escribe o busca una tarea…" maxlength="120" required />' +
+          repeatField +
+          '<button type="submit" class="primary">Agregar</button>' +
+        '</form>' +
+        '<div class="task-suggestions-wrap">' +
+          '<div class="task-suggestions-bar">' +
+            '<button type="button" class="task-suggestions-toggle" data-action="toggle-task-suggestions" data-date="' + date + '" aria-expanded="false"' + (savedCount ? '' : ' hidden') + '>🕒 Tareas guardadas (' + savedCount + ')</button>' +
+            (savedCount ? '<span class="task-suggestions-hint">Escribe para buscar · 1 clic para elegir</span>' : '') +
+          '</div>' +
+          '<div class="task-suggestions-list" data-date="' + date + '" hidden></div>' +
+        '</div>' +
+      '</div>'
     );
+  }
+  function renderTaskSuggestionsList(creatorEl, forceOpen){
+    if (!creatorEl) return;
+    var ds = creatorEl.getAttribute("data-date");
+    var input = creatorEl.querySelector('form[data-action="add-task"] input[name="text"]');
+    var toggleBtn = creatorEl.querySelector('[data-action="toggle-task-suggestions"]');
+    var listEl = creatorEl.querySelector(".task-suggestions-list");
+    if (!listEl) return;
+    var query = input ? input.value : "";
+    var totalCount = getTaskSuggestions("", ds).length;
+    if (toggleBtn){
+      toggleBtn.textContent = "🕒 Tareas guardadas (" + totalCount + ")";
+      toggleBtn.hidden = totalCount === 0;
+    }
+    var hintEl = creatorEl.querySelector(".task-suggestions-hint");
+    if (hintEl) hintEl.hidden = totalCount === 0;
+    var manualOpen = creatorEl.getAttribute("data-manual-open") === "true";
+    var show = Boolean(query.trim()) || manualOpen || forceOpen === true;
+    if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(show && totalCount > 0));
+    if (!show){
+      listEl.hidden = true;
+      listEl.replaceChildren();
+      return;
+    }
+    var items = getTaskSuggestions(query, ds);
+    if (!query.trim()) items = items.slice(0, 15);
+    listEl.replaceChildren();
+    if (!items.length){
+      if (!query.trim()){
+        listEl.hidden = true;
+        return;
+      }
+      var empty = document.createElement("div");
+      empty.className = "task-suggestions-empty";
+      empty.textContent = "Sin coincidencias guardadas · pulsa «Agregar» para crearla y guardarla.";
+      listEl.appendChild(empty);
+      listEl.hidden = false;
+      return;
+    }
+    var canPlayNow = ds === todayStr() && state.tracking && state.tracking.status !== "inactive" && !emergencyActive();
+    items.forEach(function(item){
+      var row = document.createElement("div");
+      row.className = "task-suggestion-row";
+
+      var pick = document.createElement("button");
+      pick.type = "button";
+      pick.className = "task-suggestion-pick";
+      pick.setAttribute("data-action", "pick-saved-task");
+      pick.setAttribute("data-date", ds);
+      pick.setAttribute("data-text", item.text);
+      var spanText = document.createElement("span");
+      spanText.className = "task-suggestion-text";
+      spanText.textContent = item.text;
+      pick.appendChild(spanText);
+      var metaText = item.pendingToday ? "En hoy" : (item.uses > 1 ? "×" + item.uses : "");
+      if (metaText){
+        var meta = document.createElement("span");
+        meta.className = "task-suggestion-meta";
+        meta.textContent = metaText;
+        pick.appendChild(meta);
+      }
+      row.appendChild(pick);
+
+      if (canPlayNow){
+        var play = document.createElement("button");
+        play.type = "button";
+        play.className = "task-suggestion-play";
+        play.setAttribute("data-action", "pick-and-play-saved-task");
+        play.setAttribute("data-date", ds);
+        play.setAttribute("data-text", item.text);
+        play.title = "Agregar y ejecutar";
+        play.setAttribute("aria-label", "Agregar y ejecutar " + item.text);
+        play.textContent = "▶";
+        row.appendChild(play);
+      }
+
+      var del = document.createElement("button");
+      del.type = "button";
+      del.className = "task-suggestion-del";
+      del.setAttribute("data-action", "forget-saved-task");
+      del.setAttribute("data-date", ds);
+      del.setAttribute("data-text", item.text);
+      del.title = "Quitar de guardadas";
+      del.setAttribute("aria-label", "Quitar de guardadas " + item.text);
+      del.textContent = "×";
+      row.appendChild(del);
+
+      listEl.appendChild(row);
+    });
+    listEl.hidden = false;
   }
 
   /* Devuelve el texto de la tarea (o subtarea) que se está trackeando actualmente */
@@ -7659,6 +7895,8 @@ function defaultState(){
       if (typeof state.tracking.taskDs    === "undefined") state.tracking.taskDs    = null;
       if (typeof state.tracking.startTime === "undefined") state.tracking.startTime = null;
       if (typeof state.selectedProjectByDate === "undefined") state.selectedProjectByDate = {};
+      state.savedTasks = Array.isArray(state.savedTasks) ? state.savedTasks : [];
+      state.hiddenTaskSuggestions = Array.isArray(state.hiddenTaskSuggestions) ? state.hiddenTaskSuggestions : [];
       /* Normalizar proyectos: asegurar que todos tengan array tasks */
       state.projects.forEach(function(p){ if (!p.tasks) p.tasks = []; });
       selectedCalendarDate = todayStr();
@@ -8058,6 +8296,8 @@ function defaultState(){
     if(st.coins&&st.coins.followPenaltyDue!==undefined&&(!Number.isFinite(st.coins.followPenaltyDue)||st.coins.followPenaltyDue<0))throw new Error("Penalizaciones pendientes inválidas.");
     if(st.emergencyStops!==undefined)validateEmergencyStops(st.emergencyStops);
     if(st.emergencyFlow!==undefined&&st.emergencyFlow!==null)validateEmergencyFlow(st.emergencyFlow);
+    if(st.savedTasks!==undefined)validateSavedTasks(st.savedTasks);
+    if(st.hiddenTaskSuggestions!==undefined)validateHiddenTaskSuggestions(st.hiddenTaskSuggestions);
     if(st.studySessions!==undefined)validateStudySessions(st.studySessions);
     if(st.follow!==undefined)validateFollowState(st.follow);
     if(st.coins&&st.coins.loans!==undefined)validateLoans(st.coins.loans);
@@ -8998,6 +9238,49 @@ function defaultState(){
     } else if (action === "open-roulette"){
       openRoulette();
 
+    } else if (action === "toggle-task-suggestions"){
+      var creator = el.closest(".task-creator");
+      if (creator){
+        var nextOpen = creator.getAttribute("data-manual-open") !== "true";
+        creator.setAttribute("data-manual-open", String(nextOpen));
+        renderTaskSuggestionsList(creator, nextOpen);
+      }
+
+    } else if (action === "pick-saved-task"){
+      var pDs = el.getAttribute("data-date");
+      var pText = el.getAttribute("data-text");
+      var pKey = normalizeTaskKey(pText);
+      var existingToday = (state.oneoff || []).find(function(o){
+        return o.date === pDs && !o.isEmergencyTask && normalizeTaskKey(o.text) === pKey && getStatus(pDs, o.id) !== "done";
+      });
+      if (existingToday){
+        var creatorDup = el.closest(".task-creator");
+        var inpDup = creatorDup && creatorDup.querySelector('form[data-action="add-task"] input[name="text"]');
+        if (inpDup) inpDup.value = "";
+        showToast("Esa tarea ya está pendiente en este día.");
+        renderTaskSuggestionsList(creatorDup);
+      } else {
+        addTask(pText, pDs, false);
+      }
+
+    } else if (action === "pick-and-play-saved-task"){
+      var ppDs = el.getAttribute("data-date");
+      var ppText = el.getAttribute("data-text");
+      var ppKey = normalizeTaskKey(ppText);
+      var targetTask = (state.oneoff || []).find(function(o){
+        return o.date === ppDs && !o.isEmergencyTask && normalizeTaskKey(o.text) === ppKey && getStatus(ppDs, o.id) !== "done";
+      });
+      var targetId = targetTask ? targetTask.id : addTask(ppText, ppDs, false);
+      if (targetId) playTask(ppDs, targetId);
+
+    } else if (action === "forget-saved-task"){
+      var fText = el.getAttribute("data-text");
+      var fCreator = el.closest(".task-creator");
+      if (forgetSavedTask(fText)){
+        showToast("Quitada de tareas guardadas.");
+        renderTaskSuggestionsList(fCreator);
+      }
+
     } else if (action === "play-task"){
       playTask(el.getAttribute("data-date"), el.getAttribute("data-id"));
 
@@ -9024,6 +9307,9 @@ function defaultState(){
       loanAmountDraft=Number(e.target.value);var q=loanQuote(loanAmountDraft);
       document.getElementById("loanQuote").textContent=loanQuoteText(q);
       e.target.form.querySelector('button[type="submit"]').disabled=!q||loanBusy;
+    }
+    if(e.target.matches&&e.target.matches('form[data-action="add-task"] input[name="text"]')){
+      renderTaskSuggestionsList(e.target.closest(".task-creator"));
     }
   });
   document.addEventListener("input",function(e){if(e.target.id==="archiveSearch"){archiveQuery=e.target.value;archiveLimit=12;renderArchiveGallery();}});

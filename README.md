@@ -13,7 +13,7 @@ Aplicación en español para hábitos, rutinas, tareas, proyectos, sesiones de e
 
 ## Pantallas y planificación
 
-**Hoy** muestra primero la locomotora y la sesión de enfoque; después, las tareas del día. Conserva el tren, las monedas, la ruleta y los controles de sesión.
+**Hoy** muestra primero la locomotora y la sesión de enfoque; después, el creador de tareas con selector rápido y buscador de tareas guardadas/anteriores (permite filtrar escribiendo cualquier letra, elegir o ejecutar con un solo clic y quitar sugerencias sin borrar el historial) y las tareas del día. Conserva el tren, las monedas, la ruleta y los controles de sesión.
 
 **Estadísticas** incluye períodos de 7, 30 y 90 días, comparación con el período anterior, tiempo ejecutando tareas, días con actividad, tareas completadas y progreso de proyectos. El tiempo de subtareas ya está incluido en su tarea; no se suma dos veces. Las rutinas nuevas guardan su fecha de creación; las antiguas mantienen el historial disponible.
 

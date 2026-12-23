@@ -771,3 +771,36 @@ test('mobile emergency button runs cold shower, signed contract, psychological r
   assert.ok(await page.locator('[data-action="toggle-master"]').isEnabled());
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
+
+test('mobile saved-task selector searches live, picks in one click, forgets without deleting history and keeps width',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{
+    const ds=appTest.todayStr(),prev=appTest.addDays(ds,-1);
+    await appTest.seed({
+      oneoff:[
+        {id:'prev_mat',text:'Matemáticas avanzadas',date:prev},
+        {id:'prev_gym',text:'Entrenar pierna',date:prev}
+      ],
+      tracking:{status:'thinking',startTime:Date.now(),sessionEndsAt:Date.now()+3600000}
+    });
+  });
+  await page.locator('[data-action="toggle-task-suggestions"]').click();
+  assert.equal(await page.locator('[data-action="pick-saved-task"]').count(),2);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  await page.locator('form[data-action="add-task"] input[name="text"]').fill('mate');
+  assert.equal(await page.locator('[data-action="pick-saved-task"]').count(),1);
+  assert.match(await page.locator('[data-action="pick-saved-task"]').innerText(),/Matemáticas avanzadas/);
+  await page.locator('[data-action="pick-saved-task"]').click();
+  assert.match(await page.locator('.task-list').innerText(),/Matemáticas avanzadas/);
+
+  await page.locator('[data-action="toggle-task-suggestions"]').click();
+  await page.locator('[data-action="forget-saved-task"][data-text="Entrenar pierna"]').click();
+  assert.equal(await page.locator('[data-action="pick-saved-task"][data-text="Entrenar pierna"]').count(),0);
+  await page.evaluate(()=>appTest.persist());
+  await page.reload();await page.waitForFunction(()=>window.appTest);await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  await page.locator('[data-action="toggle-task-suggestions"]').click();
+  assert.equal(await page.locator('[data-action="pick-saved-task"][data-text="Entrenar pierna"]').count(),0);
+  assert.equal(await page.locator('[data-action="pick-saved-task"][data-text="Matemáticas avanzadas"]').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+}));
+

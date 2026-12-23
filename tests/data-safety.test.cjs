@@ -46,6 +46,7 @@ function openApp(){
       setEmergencyColdShowerSec(s){EMERGENCY_COLD_SHOWER_SEC=s;},
       handleVisibilityChange,
       TrustedClock,
+      getTaskSuggestions,rememberSavedTask,forgetSavedTask,
       setAutoSync(fn){autoSyncToDrive=fn;},
       tickCoins,updateLiveTimers,flushTime,getThinkingLiveSeconds,getTaskLiveSeconds,renderMasterSwitch,useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,buyShopItem,
       setNow(fn){nowMs=function(){return Number.isFinite(nativeActivationNow)?nativeActivationNow:fn();};},
@@ -1503,5 +1504,76 @@ test('TrustedClock adopts device time while inactive when offline, but refuses f
     assert.ok(Math.abs(w.tcApi.TrustedClock.now()-Date.now())<5000);
   }finally{w.close();}
 });
+
+test('saved task suggestions deduplicate history, ignore emergency tasks, filter without accents and validate backups',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr(),prev=a.addDays(ds,-2);
+  await a.seed({
+    oneoff:[
+      {id:'h1',text:'Matemáticas',date:prev},
+      {id:'h2',text:'matematicas',date:a.addDays(ds,-1)},
+      {id:'h3',text:'Ejercicio físico',date:prev},
+      {id:'em1',text:'🚿 Baño de agua fría',date:prev,isEmergencyTask:true}
+    ],
+    tracking:{status:'thinking',startTime:Date.now(),sessionEndsAt:Date.now()+3600000}
+  });
+  const all=a.getTaskSuggestions('',ds);
+  assert.equal(all.length,2);
+  assert.equal(all[0].text,'Matemáticas');
+  assert.equal(all[0].uses,2);
+  assert.equal(a.getTaskSuggestions('mat',ds)[0].text,'Matemáticas');
+  assert.equal(a.getTaskSuggestions('ejer',ds)[0].text,'Ejercicio físico');
+  assert.equal(a.getTaskSuggestions('fisico',ds)[0].text,'Ejercicio físico');
+  assert.equal(a.getTaskSuggestions('baño',ds).length,0);
+
+  a.rememberSavedTask('Leer inglés');
+  assert.equal(a.getTaskSuggestions('ing',ds).length,1);
+  assert.equal(a.forgetSavedTask('Matemáticas'),true);
+  assert.equal(a.getTaskSuggestions('mat',ds).length,0);
+  assert.equal(a.state.oneoff.filter(o=>o.id==='h1'||o.id==='h2').length,2);
+
+  const backup=await a.buildMasterBackupJSON();
+  a.validateBackup(backup);
+  assert.throws(()=>a.validateBackup({...backup,state:{...backup.state,savedTasks:[{text:'',uses:1,lastUsedAt:1}]}}),/guardadas/i);
+  assert.throws(()=>a.validateBackup({...backup,state:{...backup.state,hiddenTaskSuggestions:[123]}}),/ocultas/i);
+  assert.equal(await a.importMasterBackup(new w.File([JSON.stringify(backup)],'saved.json')),true);
+  assert.equal(a.getTaskSuggestions('mat',ds).length,0);
+  assert.equal(a.getTaskSuggestions('ing',ds).length,1);
+}));
+
+test('task creator UI searches live, adds once on pick, and starts in one click via play button',()=>fixture(async({w,a})=>{
+  const ds=a.todayStr(),now=Date.now();
+  await a.seed({
+    savedTasks:[
+      {text:'Programación web',uses:3,lastUsedAt:now-1000},
+      {text:'Lectura diaria',uses:1,lastUsedAt:now-2000}
+    ],
+    tracking:{status:'thinking',startTime:now,sessionEndsAt:now+3600000}
+  });
+  const d=w.document;
+  const toggle=d.querySelector('[data-action="toggle-task-suggestions"]');
+  assert.match(toggle.textContent,/2/);
+  toggle.click();
+  assert.equal(d.querySelector('.task-suggestions-list').hidden,false);
+  assert.equal(d.querySelectorAll('[data-action="pick-saved-task"]').length,2);
+
+  const input=d.querySelector('form[data-action="add-task"] input[name="text"]');
+  input.value='lect';
+  input.dispatchEvent(new w.Event('input',{bubbles:true}));
+  assert.equal(d.querySelectorAll('[data-action="pick-saved-task"]').length,1);
+  assert.match(d.querySelector('[data-action="pick-saved-task"]').textContent,/Lectura diaria/);
+
+  d.querySelector('[data-action="pick-saved-task"]').click();
+  assert.equal(a.state.oneoff.filter(o=>o.date===ds&&o.text==='Lectura diaria').length,1);
+
+  d.querySelector('[data-action="toggle-task-suggestions"]').click();
+  d.querySelector('[data-action="pick-saved-task"][data-text="Lectura diaria"]').click();
+  assert.equal(a.state.oneoff.filter(o=>o.date===ds&&o.text==='Lectura diaria').length,1);
+
+  w.prompt=()=>'15';
+  d.querySelector('[data-action="pick-and-play-saved-task"][data-text="Programación web"]').click();
+  assert.equal(a.state.tracking.status,'task');
+  assert.equal(a.state.oneoff.find(o=>o.id===a.state.tracking.taskId).text,'Programación web');
+}));
+
 
 
