@@ -61,6 +61,13 @@ before(async () => {
     else if (req.url === '/sw.js') { res.setHeader('Content-Type','application/javascript');res.end(fs.readFileSync(path.join(root,'sw.js'))); }
     else if (req.url === '/manifest.json') { res.setHeader('Content-Type','application/json');res.end('{"name":"Bitácora","start_url":"/index.html","display":"standalone"}'); }
     else if (/icon-\d+\.png/.test(req.url)) {res.setHeader('Content-Type','image/png');res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=','base64'));}
+    else if (req.url.startsWith('/finanzas/')) {
+      const safePath = path.join(root, req.url.split('?')[0]);
+      if (fs.existsSync(safePath) && safePath.startsWith(path.join(root, 'finanzas'))) {
+        res.setHeader('Content-Type', safePath.endsWith('.css') ? 'text/css; charset=utf-8' : 'application/javascript; charset=utf-8');
+        res.end(fs.readFileSync(safePath));
+      } else { res.statusCode=404;res.end('Not found'); }
+    }
     else { res.statusCode=404;res.end('Not found'); }
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
