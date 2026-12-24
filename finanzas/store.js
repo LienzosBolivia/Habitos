@@ -1,11 +1,12 @@
 /**
- * store.js — Estado reactivo de Finanzas en Bitácora (localStorage: bitacora_finanzas_v1).
- * Mantiene deduplicación por messageId, transferencias internas sin doble conteo,
- * pagos divididos exactos, conciliación al centavo y hook opcional para Drive auto-sync.
+ * store.js — Estado reactivo v2 de Finanzas en Bitácora (`bitacora_finanzas_v1`).
+ *   - Arranca 100% limpio (sin datos demo automáticos ni números inventados).
+ *   - Migra automáticamente cualquier v1 con `isDemo: true` a estado limpio.
+ *   - Guarda todas las notificaciones recibidas de Android (`rawNotifications`) y solo
+ *     analiza / contabiliza las cuentas que el usuario marca explícitamente (`includedInAnalysis`).
  */
 
 import {
-  DEFAULT_ACCOUNTS,
   DEFAULT_BANK_RULES,
   DEFAULT_CATEGORIES,
   DEFAULT_EXCHANGE_RATE,
@@ -17,194 +18,47 @@ import {
   round2,
   toBOB,
 } from './models.js';
-import { parseBankEmail } from './parser.js';
+import {
+  extractAccountNumber,
+  groupDiscoveredNotificationAccounts,
+  matchBankNotification,
+  parseBankNotification,
+} from './parser.js';
 
 export const STORAGE_KEY = 'bitacora_finanzas_v1';
-
-function isoDaysAgo(days, hour = 12, minute = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  d.setHours(hour, minute, 0, 0);
-  return d.toISOString();
-}
+export const SCHEMA_VERSION = 2;
 
 export function createBlankState() {
   return {
-    version: 1,
+    version: SCHEMA_VERSION,
     isDemo: false,
     updatedAt: new Date().toISOString(),
-    accounts: DEFAULT_ACCOUNTS.map((a) => ({ ...a, initialBalance: 0, lastReconciledAt: null })),
+    accounts: [],
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     bankRules: DEFAULT_BANK_RULES.map((r) => ({
       ...r,
-      senderPatterns: [...r.senderPatterns],
+      appPatterns: [...r.appPatterns],
       debitKeywords: [...r.debitKeywords],
       creditKeywords: [...r.creditKeywords],
       atmKeywords: [...r.atmKeywords],
     })),
+    rawNotifications: [],
+    processedNotifIds: [],
     transactions: [],
     quarantine: [],
-    processedMessageIds: [],
+    androidSync: {
+      listenerEnabled: null,
+      lastSyncAt: null,
+      pendingAckIds: [],
+      remainingOnPhone: 0,
+      seenApps: [],
+    },
     settings: {
       exchangeRate: DEFAULT_EXCHANGE_RATE,
-      lastSyncAt: null,
       lastDriveSyncAt: null,
       autoSyncDrive: true,
-      demoBannerDismissed: true,
     },
   };
-}
-
-export function createDemoState() {
-  const state = createBlankState();
-  state.isDemo = true;
-  state.settings.demoBannerDismissed = false;
-  state.settings.lastSyncAt = isoDaysAgo(0, 9, 15);
-
-  const initBalances = {
-    acc_bg_bob: 2450,
-    acc_bnb_bob: 1620,
-    acc_bmsc_bob: 980,
-    acc_bg_usd: 450,
-    acc_cash_bob: 320,
-  };
-  for (const acc of state.accounts) {
-    acc.initialBalance = initBalances[acc.id] ?? 0;
-    if (acc.id === 'acc_bg_bob') acc.lastReconciledAt = isoDaysAgo(18, 20, 0);
-    if (acc.id === 'acc_cash_bob') acc.lastReconciledAt = isoDaysAgo(10, 19, 30);
-  }
-
-  const tx = (over) => ({
-    id: generateId('tx'),
-    messageId: null,
-    accountId: 'acc_bg_bob',
-    bankName: 'Banco Ganadero',
-    date: isoDaysAgo(1, 12, 0),
-    amount: 0,
-    currency: 'BOB',
-    direction: 'debit',
-    glosa: '',
-    note: '',
-    status: 'classified',
-    kind: 'normal',
-    categoryId: null,
-    splits: null,
-    transferGroupId: null,
-    targetAccountId: null,
-    isAtmWithdrawal: false,
-    isForwarded: false,
-    source: 'email',
-    rawSnippet: '',
-    createdAt: new Date().toISOString(),
-    ...over,
-  });
-
-  const tGroupPaired = 'tgrp_demo_1';
-  const tGroupAtm = 'tgrp_demo_atm';
-
-  state.transactions = [
-    tx({ id: 'tx_inc_sueldo', messageId: 'demo_msg_001', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(18, 10, 5), amount: 7200, direction: 'credit', glosa: 'Abono haberes mensual', note: 'Sueldo principal', categoryId: 'inc_sueldo' }),
-    tx({ id: 'tx_inc_ventas', messageId: 'demo_msg_002', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(11, 15, 22), amount: 1450, direction: 'credit', glosa: 'QR recibido - Pedido Lienzos Santa Cruz', note: 'Venta cuadros 50x60', categoryId: 'inc_ventas', isForwarded: true }),
-    tx({ id: 'tx_inc_freelance', messageId: 'demo_msg_003', accountId: 'acc_bmsc_bob', bankName: 'Mercantil Santa Cruz', date: isoDaysAgo(5, 17, 40), amount: 950, direction: 'credit', glosa: 'Transferencia recibida - Consultoría diseño', categoryId: 'inc_freelance' }),
-
-    tx({ id: 'tx_exp_alquiler', messageId: 'demo_msg_004', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(17, 9, 10), amount: 1900, direction: 'debit', glosa: 'Transferencia QR - Alquiler Dpto', categoryId: 'exp_alquiler' }),
-    tx({ id: 'tx_exp_internet', messageId: 'demo_msg_005', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(15, 11, 30), amount: 249, direction: 'debit', glosa: 'Pago Tigo Hogar Fibra', note: 'Plan 120 Mbps', categoryId: 'exp_internet', isForwarded: true }),
-    tx({ id: 'tx_exp_luz', messageId: 'demo_msg_006', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(14, 14, 20), amount: 215.5, direction: 'debit', glosa: 'Pago servicio CRE RL', categoryId: 'exp_luz' }),
-    tx({ id: 'tx_exp_agua', messageId: 'demo_msg_007', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(14, 14, 26), amount: 78, direction: 'debit', glosa: 'Pago Saguapac', categoryId: 'exp_agua' }),
-    tx({ id: 'tx_exp_celular', messageId: 'demo_msg_008', accountId: 'acc_bmsc_bob', bankName: 'Mercantil Santa Cruz', date: isoDaysAgo(12, 8, 55), amount: 99, direction: 'debit', glosa: 'Entel Postpago Mensual', categoryId: 'exp_celular' }),
-    tx({
-      id: 'tx_exp_split_demo', messageId: 'demo_msg_009', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(10, 19, 12), amount: 420, direction: 'debit', glosa: 'Pago QR Fidalga Supermercado', note: 'Compra quincenal dividida', kind: 'split',
-      splits: [
-        { id: 'spl_1', categoryId: 'exp_super', amount: 310, note: 'Víveres y frutas' },
-        { id: 'spl_2', categoryId: 'exp_limpieza', amount: 110, note: 'Detergente y papel' },
-      ],
-    }),
-    tx({ id: 'tx_exp_almuerzo_1', messageId: 'demo_msg_010', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(9, 13, 15), amount: 45, direction: 'debit', glosa: 'QR Restaurante El Aljibe', categoryId: 'exp_almuerzos' }),
-    tx({ id: 'tx_exp_almuerzo_2', messageId: 'demo_msg_011', accountId: 'acc_cash_bob', bankName: 'Efectivo', source: 'manual', date: isoDaysAgo(8, 12, 45), amount: 32, direction: 'debit', glosa: 'Almuerzo ejecutivo oficina', categoryId: 'exp_almuerzos' }),
-    tx({ id: 'tx_exp_mercado', messageId: null, accountId: 'acc_cash_bob', bankName: 'Efectivo', source: 'manual', date: isoDaysAgo(7, 9, 40), amount: 145, direction: 'debit', glosa: 'Verduras y carne Mercado Mutualista', categoryId: 'exp_mercado' }),
-    tx({ id: 'tx_exp_cafe', messageId: 'demo_msg_012', accountId: 'acc_bmsc_bob', bankName: 'Mercantil Santa Cruz', date: isoDaysAgo(6, 16, 10), amount: 58, direction: 'debit', glosa: 'Typica Café Equipetrol', categoryId: 'exp_cafes' }),
-    tx({ id: 'tx_exp_comb', messageId: 'demo_msg_013', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(6, 8, 20), amount: 160, direction: 'debit', glosa: 'Estación de Servicio Surtidor', categoryId: 'exp_combustible' }),
-    tx({ id: 'tx_exp_micro', messageId: null, accountId: 'acc_cash_bob', bankName: 'Efectivo', source: 'manual', date: isoDaysAgo(5, 18, 30), amount: 28, direction: 'debit', glosa: 'Pasajes micro y trufi semana', categoryId: 'exp_micro_taxi' }),
-    tx({ id: 'tx_exp_yango', messageId: 'demo_msg_014', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(4, 21, 5), amount: 34.5, direction: 'debit', glosa: 'QR Yango Ride', categoryId: 'exp_apps_trans' }),
-    tx({ id: 'tx_exp_farmacia', messageId: 'demo_msg_015', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(4, 11, 20), amount: 138, direction: 'debit', glosa: 'Farmacorp Sucursal 4to Anillo', categoryId: 'exp_farmacia' }),
-    tx({ id: 'tx_exp_salidas', messageId: 'demo_msg_016', accountId: 'acc_bmsc_bob', bankName: 'Mercantil Santa Cruz', date: isoDaysAgo(3, 20, 40), amount: 240, direction: 'debit', glosa: 'Cena con amigos - La Casa del Camba', categoryId: 'exp_salidas' }),
-    tx({ id: 'tx_exp_suscrip', messageId: 'demo_msg_017', accountId: 'acc_bg_usd', bankName: 'Banco Ganadero', date: isoDaysAgo(13, 6, 0), amount: 15, currency: 'USD', direction: 'debit', glosa: 'Google Workspace / Cloud', categoryId: 'exp_suscripciones' }),
-    tx({ id: 'tx_exp_ropa', messageId: 'demo_msg_018', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(16, 17, 10), amount: 280, direction: 'debit', glosa: 'Compra QR Tienda Urbana', categoryId: 'exp_ropa' }),
-    tx({ id: 'tx_exp_super_2', messageId: 'demo_msg_019', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(3, 18, 15), amount: 192, direction: 'debit', glosa: 'Ketal / Hipermaxi express', categoryId: 'exp_super' }),
-    tx({ id: 'tx_exp_consulta', messageId: 'demo_msg_020', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(19, 10, 0), amount: 250, direction: 'debit', glosa: 'Consulta odontológica', categoryId: 'exp_consultas' }),
-    tx({ id: 'tx_exp_almuerzo_3', messageId: 'demo_msg_021', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(2, 13, 0), amount: 55, direction: 'debit', glosa: 'QR Pollos Chriss', categoryId: 'exp_almuerzos' }),
-    tx({ id: 'tx_exp_ajuste', messageId: null, accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', source: 'reconciliation', date: isoDaysAgo(18, 20, 0), amount: 12, direction: 'debit', kind: 'adjustment', glosa: 'Ajuste por conciliación (comisión mantenimiento)', note: 'Diferencia al conciliar con app del banco', categoryId: SYSTEM_ADJUSTMENTS_ID }),
-
-    tx({ id: 'tx_tr_out_1', messageId: 'demo_msg_022', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(7, 15, 0), amount: 600, direction: 'debit', kind: 'transfer', glosa: 'Transferencia ACH a Mercantil Santa Cruz', transferGroupId: tGroupPaired, targetAccountId: 'acc_bmsc_bob' }),
-    tx({ id: 'tx_tr_in_1', messageId: 'demo_msg_023', accountId: 'acc_bmsc_bob', bankName: 'Mercantil Santa Cruz', date: isoDaysAgo(7, 15, 3), amount: 600, direction: 'credit', kind: 'transfer', glosa: 'Abono ACH desde Banco Ganadero', transferGroupId: tGroupPaired, targetAccountId: 'acc_bg_bob' }),
-
-    tx({ id: 'tx_atm_out_1', messageId: 'demo_msg_024', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(10, 11, 5), amount: 400, direction: 'debit', kind: 'transfer', isAtmWithdrawal: true, glosa: 'Retiro cajero automático Ventura Mall', transferGroupId: tGroupAtm, targetAccountId: 'acc_cash_bob' }),
-    tx({ id: 'tx_atm_in_1', messageId: null, accountId: 'acc_cash_bob', bankName: 'Efectivo', source: 'transfer_auto', date: isoDaysAgo(10, 11, 5), amount: 400, direction: 'credit', kind: 'transfer', glosa: 'Ingreso desde retiro cajero (Banco Ganadero)', transferGroupId: tGroupAtm, targetAccountId: 'acc_bg_bob' }),
-
-    // 5 pendientes en Bandeja
-    tx({ id: 'tx_pend_qr_split', messageId: 'demo_pend_001', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(0, 10, 40), amount: 300, direction: 'debit', status: 'pending', kind: 'normal', glosa: 'Pago QR Hipermaxi (Supermercado + Limpieza)', rawSnippet: 'Notificación de Débito por Bs 300,00. Glosa: Pago QR Hipermaxi.' }),
-    tx({ id: 'tx_pend_tr_out', messageId: 'demo_pend_002', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(0, 9, 15), amount: 850, direction: 'debit', status: 'pending', kind: 'normal', glosa: 'Transferencia ACH enviada a BNB', rawSnippet: 'Se realizó un débito de Bs 850,00 por transferencia ACH hacia BNB.' }),
-    tx({ id: 'tx_pend_tr_in', messageId: 'demo_pend_003', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(0, 9, 18), amount: 850, direction: 'credit', status: 'pending', kind: 'normal', isForwarded: true, glosa: 'Transferencia ACH recibida de Banco Ganadero', rawSnippet: 'Fwd: Recibiste un abono de Bs 850,00 desde Banco Ganadero.' }),
-    tx({ id: 'tx_pend_atm', messageId: 'demo_pend_004', accountId: 'acc_bg_bob', bankName: 'Banco Ganadero', date: isoDaysAgo(1, 18, 22), amount: 500, direction: 'debit', status: 'pending', kind: 'normal', isAtmWithdrawal: true, glosa: 'Retiro en efectivo - Cajero ATM Plaza 24', rawSnippet: 'Retiro en cajero automático ATM por Bs 500,00.' }),
-    tx({ id: 'tx_pend_lunch', messageId: 'demo_pend_005', accountId: 'acc_bnb_bob', bankName: 'BNB', date: isoDaysAgo(0, 13, 5), amount: 68, direction: 'debit', status: 'pending', kind: 'normal', isForwarded: true, glosa: 'Pago QR Patio de Comidas - Almuerzo', rawSnippet: 'Consumo QR registrado por Bs 68,00 en Patio de Comidas.' }),
-  ];
-
-  state.quarantine = [
-    {
-      id: 'quar_demo_1',
-      messageId: 'demo_quar_001',
-      bankRuleId: 'rule_bg',
-      bankName: 'Banco Ganadero',
-      matchedPattern: '@bg.com.bo',
-      isForwarded: false,
-      from: 'notificaciones@bg.com.bo',
-      subject: 'Aviso de operación en tu cuenta digital',
-      date: isoDaysAgo(0, 8, 5),
-      rawBody: [
-        'Hola,',
-        'Te informamos que se procesó una operación en tu cuenta terminada en *4821.',
-        'Concepto: Pago automático servicio streaming',
-        'Referencia: OP-994821-BG',
-        'Importe debitado: ciento diez con 00/100 bolivianos.',
-        'Si no reconoces este movimiento comunícate con GanaMóvil.',
-      ].join('\n'),
-      failureReason: 'No se pudo detectar monto. El banco envió el importe escrito en letras en lugar de dígitos.',
-      partial: { accountId: 'acc_bg_bob', amount: null, currency: 'BOB', direction: 'debit', isAtmWithdrawal: false, glosa: 'Pago automático servicio streaming' },
-      createdAt: isoDaysAgo(0, 8, 6),
-    },
-    {
-      id: 'quar_demo_2',
-      messageId: 'demo_quar_002',
-      bankRuleId: 'rule_bnb',
-      bankName: 'BNB (Banco Nacional de Bolivia)',
-      matchedPattern: '@bnb.com.bo',
-      isForwarded: true,
-      from: 'correo.trabajo@gmail.com',
-      subject: 'Fwd: Alerta BNB Móvil',
-      date: isoDaysAgo(1, 16, 48),
-      rawBody: [
-        '---------- Forwarded message ---------',
-        'De: notificaciones@bnb.com.bo',
-        'Asunto: Alerta BNB Móvil',
-        '',
-        'Estimado cliente,',
-        'Movimiento registrado por Bs 185,00.',
-        'Ref: QR-INTEROP-77412',
-        'Detalle: Farmacia Chavez Equipetrol',
-        'Estado: PROCESADO OK',
-      ].join('\n'),
-      failureReason: 'No se pudo detectar tipo de operación (débito o abono). El texto solo indica "Movimiento registrado".',
-      partial: { accountId: 'acc_bnb_bob', amount: 185, currency: 'BOB', direction: null, isAtmWithdrawal: false, glosa: 'Farmacia Chavez Equipetrol' },
-      createdAt: isoDaysAgo(1, 16, 50),
-    },
-  ];
-
-  state.processedMessageIds = [
-    ...state.transactions.map((t) => t.messageId).filter(Boolean),
-    ...state.quarantine.map((q) => q.messageId).filter(Boolean),
-  ];
-
-  return state;
 }
 
 class FinanceStore {
@@ -219,31 +73,58 @@ class FinanceStore {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.accounts) && Array.isArray(parsed.categories)) {
+        if (parsed && typeof parsed === 'object') {
+          // Limpiar automáticamente datos demo viejos de v1 para no confundir con números falsos
+          if ((!parsed.version || parsed.version < SCHEMA_VERSION) && parsed.isDemo === true) {
+            const clean = createBlankState();
+            this.persist(clean);
+            return clean;
+          }
+          parsed.version = SCHEMA_VERSION;
+          parsed.isDemo = false;
+          parsed.accounts = Array.isArray(parsed.accounts) ? parsed.accounts.map((a) => ({
+            ...a,
+            includedInAnalysis: a.includedInAnalysis !== false,
+            accountNumber: a.accountNumber || '',
+            accountLast4: a.accountLast4 || '',
+            appPatterns: Array.isArray(a.appPatterns) ? a.appPatterns : [],
+          })) : [];
+          parsed.categories = Array.isArray(parsed.categories) && parsed.categories.length
+            ? parsed.categories
+            : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
           if (!parsed.categories.some((c) => c.id === SYSTEM_ADJUSTMENTS_ID)) {
             parsed.categories.push(DEFAULT_CATEGORIES.find((c) => c.id === SYSTEM_ADJUSTMENTS_ID));
           }
-          parsed.processedMessageIds = Array.isArray(parsed.processedMessageIds) ? parsed.processedMessageIds : [];
-          parsed.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
+          parsed.bankRules = Array.isArray(parsed.bankRules) && parsed.bankRules.length
+            ? parsed.bankRules
+            : DEFAULT_BANK_RULES.map((r) => ({ ...r }));
+          parsed.rawNotifications = Array.isArray(parsed.rawNotifications) ? parsed.rawNotifications : [];
+          parsed.processedNotifIds = Array.isArray(parsed.processedNotifIds) ? parsed.processedNotifIds : [];
           parsed.transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-          parsed.bankRules = Array.isArray(parsed.bankRules) ? parsed.bankRules : DEFAULT_BANK_RULES;
+          parsed.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
+          parsed.androidSync = {
+            listenerEnabled: null,
+            lastSyncAt: null,
+            pendingAckIds: [],
+            remainingOnPhone: 0,
+            seenApps: [],
+            ...(parsed.androidSync || {}),
+          };
           parsed.settings = {
             exchangeRate: DEFAULT_EXCHANGE_RATE,
-            lastSyncAt: null,
             lastDriveSyncAt: null,
             autoSyncDrive: true,
-            demoBannerDismissed: false,
             ...(parsed.settings || {}),
           };
           return parsed;
         }
       }
     } catch (err) {
-      console.warn('No se pudo leer bitacora_finanzas_v1, cargando demo:', err);
+      console.warn('No se pudo leer bitacora_finanzas_v1, iniciando limpio:', err);
     }
-    const demo = createDemoState();
-    this.persist(demo);
-    return demo;
+    const blank = createBlankState();
+    this.persist(blank);
+    return blank;
   }
 
   persist(nextState = this.state) {
@@ -265,14 +146,12 @@ class FinanceStore {
   }
 
   notify({ fromRemote = false } = {}) {
-    if (!fromRemote) {
-      this.state.updatedAt = new Date().toISOString();
-    }
+    if (!fromRemote) this.state.updatedAt = new Date().toISOString();
     this.persist();
     for (const fn of this.listeners) {
       try { fn(this.state); } catch (err) { console.error(err); }
     }
-    if (!fromRemote) {
+    if (!fromRemote && !this.state.isDemo) {
       for (const fn of this.mutationListeners) {
         try { fn(this.state); } catch (err) { console.error(err); }
       }
@@ -288,54 +167,274 @@ class FinanceStore {
     this.replaceState(createBlankState());
   }
 
-  loadDemo() {
-    this.replaceState(createDemoState());
-  }
-
   updateSettings(patch, { silentRemote = false } = {}) {
     this.state.settings = { ...this.state.settings, ...patch };
     this.notify({ fromRemote: silentRemote });
   }
 
-  hasProcessedMessage(messageId) {
-    if (!messageId) return false;
-    return this.state.processedMessageIds.includes(messageId);
+  /* ==========================================================================
+     Recepción de Notificaciones desde Android & Activación Selectiva
+     ========================================================================== */
+
+  hasProcessedNotif(notifId) {
+    return Boolean(notifId && this.state.processedNotifIds.includes(notifId));
   }
 
-  ingestEmail(email) {
-    const messageId = email && email.messageId ? String(email.messageId) : null;
-    if (messageId && this.hasProcessedMessage(messageId)) {
-      return { status: 'duplicate', messageId };
+  findMatchingActiveAccount(rawNotif) {
+    const match = matchBankNotification(rawNotif, this.state.bankRules);
+    const rule = match ? match.rule : null;
+    const fullText = `${rawNotif.title || ''}\n${rawNotif.body || ''}`;
+    const acct = extractAccountNumber(fullText);
+    const last4 = acct ? acct.last4 : '';
+    const pkgLower = String(rawNotif.pkg || '').toLowerCase();
+    const appLower = String(rawNotif.app || '').toLowerCase();
+
+    const bankAccounts = this.state.accounts.filter((a) => a.type === 'bank' && a.includedInAnalysis !== false);
+    const candidates = bankAccounts.filter((acc) => {
+      if (rule && acc.matchedRuleId && acc.matchedRuleId === rule.id) return true;
+      if (acc.pkg && pkgLower && acc.pkg.toLowerCase() === pkgLower) return true;
+      return (acc.appPatterns || []).some((p) => {
+        const pat = String(p).toLowerCase().trim();
+        return pat && (pkgLower.includes(pat) || appLower.includes(pat));
+      });
+    });
+
+    if (candidates.length === 0) return null;
+    // Si el texto trae últimos 4 dígitos, exigir coincidencia exacta si alguna cuenta los define
+    if (last4) {
+      const exact = candidates.find((a) => a.accountLast4 && a.accountLast4 === last4);
+      if (exact) return exact;
+      // Si las cuentas activas de ese banco tienen accountLast4 definido pero no coincide, no mezclar otra cuenta
+      if (candidates.every((a) => Boolean(a.accountLast4))) return null;
+    }
+    return candidates.find((a) => !a.accountLast4) || null;
+  }
+
+  receiveAndroidPayload(payload) {
+    const sync = this.state.androidSync;
+    sync.listenerEnabled = Boolean(payload.listenerEnabled);
+    sync.lastSyncAt = new Date().toISOString();
+    sync.remainingOnPhone = Math.max(0, Number(payload.remaining) || 0);
+    if (Array.isArray(payload.seenApps) && payload.seenApps.length > 0) {
+      sync.seenApps = payload.seenApps;
     }
 
-    const defaultBankAccount = this.state.accounts.find((a) => a.type === 'bank') || this.state.accounts[0];
-    const result = parseBankEmail(email, this.state.bankRules, defaultBankAccount ? defaultBankAccount.id : null);
+    const ackSet = new Set(sync.pendingAckIds || []);
+    let newRawCount = 0;
+    let parsedCount = 0;
+    let quarantineCount = 0;
+    let waitingSelectionCount = 0;
+    let duplicateCount = 0;
 
-    if (result.status === 'ignored') return result;
+    for (const item of payload.items || []) {
+      const id = item && item.id ? String(item.id) : '';
+      if (!id) continue;
+      ackSet.add(id);
 
-    if (messageId) this.state.processedMessageIds.push(messageId);
+      if (this.hasProcessedNotif(id)) {
+        duplicateCount += 1;
+        continue;
+      }
 
-    if (result.status === 'parsed') {
-      this.state.transactions.unshift(result.transaction);
-      this.notify();
-      return result;
+      const cleanRaw = {
+        id,
+        pkg: String(item.pkg || ''),
+        app: String(item.app || item.pkg || 'App bancaria'),
+        title: String(item.title || ''),
+        body: String(item.body || ''),
+        at: Number(item.at) || Date.now(),
+        status: 'pending_selection',
+        accountId: null,
+        receivedAt: new Date().toISOString(),
+      };
+
+      this.state.processedNotifIds.push(id);
+      this.state.rawNotifications.unshift(cleanRaw);
+      newRawCount += 1;
+
+      const matchedAcc = this.findMatchingActiveAccount(cleanRaw);
+      if (matchedAcc) {
+        const res = parseBankNotification(cleanRaw, this.state.bankRules, matchedAcc);
+        cleanRaw.accountId = matchedAcc.id;
+        if (res.status === 'parsed') {
+          cleanRaw.status = 'parsed';
+          this.state.transactions.unshift(res.transaction);
+          parsedCount += 1;
+        } else {
+          cleanRaw.status = 'quarantine';
+          this.state.quarantine.unshift(res.quarantineItem);
+          quarantineCount += 1;
+        }
+      } else {
+        waitingSelectionCount += 1;
+      }
     }
 
-    if (result.status === 'quarantine') {
-      this.state.quarantine.unshift(result.quarantineItem);
-      this.notify();
-      return result;
+    sync.pendingAckIds = Array.from(ackSet).slice(-120);
+    this.notify();
+    return {
+      newRawCount,
+      parsedCount,
+      quarantineCount,
+      waitingSelectionCount,
+      duplicateCount,
+      remainingOnPhone: sync.remainingOnPhone,
+    };
+  }
+
+  getDiscoveredAccountGroups() {
+    const pendingRaw = this.state.rawNotifications.filter((r) => r.status === 'pending_selection');
+    return groupDiscoveredNotificationAccounts(pendingRaw, this.state.bankRules);
+  }
+
+  /**
+   * Activa únicamente los grupos (Banco/App + N° de cuenta + Moneda) marcados por el usuario
+   * e ingresa todas sus notificaciones crudas a la Bandeja (sin ocultar ninguna).
+   */
+  activateDiscoveredGroups(selectedGroups) {
+    if (!Array.isArray(selectedGroups) || selectedGroups.length === 0) {
+      throw new Error('Marca al menos una cuenta para analizar.');
+    }
+    const createdOrEnabledAccountIds = [];
+    let parsedCount = 0;
+    let quarantineCount = 0;
+
+    for (const g of selectedGroups) {
+      let acc = this.state.accounts.find(
+        (a) => a.type === 'bank' &&
+          a.currency === g.currency &&
+          ((a.matchedRuleId && g.matchedRuleId && a.matchedRuleId === g.matchedRuleId) || (a.pkg && g.pkg && a.pkg === g.pkg)) &&
+          (a.accountLast4 || '') === (g.accountLast4 || '')
+      );
+
+      if (!acc) {
+        const displayLabel = g.accountNumber
+          ? `${g.bankName} · ${g.accountNumber}`
+          : g.bankName;
+        const shortCode = g.bankName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase().slice(0, 4) || 'BK';
+        acc = {
+          id: generateId('acc'),
+          name: displayLabel,
+          bankName: g.bankName,
+          shortCode,
+          type: 'bank',
+          currency: g.currency === 'USD' ? 'USD' : 'BOB',
+          initialBalance: 0,
+          color: g.color || '#356E9E',
+          accountNumber: g.accountNumber || '',
+          accountLast4: g.accountLast4 || '',
+          matchedRuleId: g.matchedRuleId || null,
+          pkg: g.pkg || '',
+          appPatterns: [g.pkg, g.app].filter(Boolean),
+          includedInAnalysis: true,
+          lastReconciledAt: null,
+        };
+        this.state.accounts.push(acc);
+      } else {
+        acc.includedInAnalysis = true;
+      }
+
+      if (!createdOrEnabledAccountIds.includes(acc.id)) {
+        createdOrEnabledAccountIds.push(acc.id);
+      }
+
+      // Asegurar que exista regla si era una app bancaria nueva
+      if (!g.matchedRuleId && g.pkg) {
+        const existsRule = this.state.bankRules.some((r) => (r.appPatterns || []).some((p) => p.toLowerCase() === g.pkg.toLowerCase()));
+        if (!existsRule) {
+          this.state.bankRules.push({
+            id: generateId('rule'),
+            name: g.bankName,
+            color: g.color || '#356E9E',
+            appPatterns: [g.pkg],
+            debitKeywords: ['débito', 'debito', 'retiro', 'compra', 'pago', 'consumo', 'cargo'],
+            creditKeywords: ['abono', 'depósito', 'deposito', 'ingreso', 'recibiste', 'acredit'],
+            atmKeywords: ['cajero', 'atm', 'retiro en efectivo'],
+            amountRegex: '(?:monto|importe|total|valor|por)?\\s*:?\\s*(Bs\\.?|BOB|USD|\\$us|US\\$|\\$)\\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)',
+            glosaRegex: '(?:glosa|concepto|detalle|descripción|descripcion|comercio|referencia)\\s*[:\\-]\\s*([^\\n\\r]{2,120})',
+            enabled: true,
+          });
+        }
+      }
+
+      const idSet = new Set(g.notifIds || []);
+      for (const raw of this.state.rawNotifications) {
+        if (raw.status !== 'pending_selection' || !idSet.has(raw.id)) continue;
+        const res = parseBankNotification(raw, this.state.bankRules, acc);
+        raw.accountId = acc.id;
+        if (res.status === 'parsed') {
+          raw.status = 'parsed';
+          this.state.transactions.unshift(res.transaction);
+          parsedCount += 1;
+        } else {
+          raw.status = 'quarantine';
+          this.state.quarantine.unshift(res.quarantineItem);
+          quarantineCount += 1;
+        }
+      }
     }
 
-    return result;
+    this.notify();
+    return {
+      accountIds: createdOrEnabledAccountIds,
+      parsedCount,
+      quarantineCount,
+    };
+  }
+
+  /* ==========================================================================
+     Cuentas, Activación Selectiva y Resumen Matemático Transparente
+     ========================================================================== */
+
+  getActiveAccounts() {
+    return this.state.accounts.filter((a) => a.includedInAnalysis !== false);
   }
 
   getAccountById(accountId) {
     return this.state.accounts.find((a) => a.id === accountId) || null;
   }
 
+  toggleAccountAnalysis(accountId, included) {
+    const acc = this.getAccountById(accountId);
+    if (!acc) return null;
+    acc.includedInAnalysis = Boolean(included);
+    this.notify();
+    return acc;
+  }
+
   getCashWallet() {
     return this.state.accounts.find((a) => a.type === 'cash') || null;
+  }
+
+  ensureCashWallet() {
+    const existing = this.getCashWallet();
+    if (existing) {
+      if (existing.includedInAnalysis === false) {
+        existing.includedInAnalysis = true;
+        this.notify();
+      }
+      return existing;
+    }
+    const wallet = {
+      id: 'acc_cash_bob',
+      name: 'Billetera de Efectivo',
+      bankName: 'Efectivo',
+      shortCode: 'EF',
+      type: 'cash',
+      currency: 'BOB',
+      initialBalance: 0,
+      color: '#A87B3C',
+      accountNumber: '',
+      accountLast4: '',
+      matchedRuleId: null,
+      pkg: '',
+      appPatterns: [],
+      includedInAnalysis: true,
+      lastReconciledAt: null,
+    };
+    this.state.accounts.push(wallet);
+    this.notify();
+    return wallet;
   }
 
   getAccountBalance(accountId) {
@@ -353,24 +452,107 @@ class FinanceStore {
   getTotalPatrimonioBOB() {
     const rate = this.state.settings.exchangeRate || DEFAULT_EXCHANGE_RATE;
     let total = 0;
-    for (const acc of this.state.accounts) {
+    for (const acc of this.getActiveAccounts()) {
       total += toBOB(this.getAccountBalance(acc.id), acc.currency, rate);
     }
     return round2(total);
   }
 
-  addAccount({ name, type = 'bank', currency = 'BOB', initialBalance = 0, color = '#2F7D63' }) {
+  getAccountSummary(accountId) {
+    const isActiveGroup = !accountId || accountId === 'active';
+    const rate = this.state.settings.exchangeRate || DEFAULT_EXCHANGE_RATE;
+    const targetAccs = isActiveGroup ? this.getActiveAccounts() : [this.getAccountById(accountId)].filter(Boolean);
+    const idSet = new Set(targetAccs.map((a) => a.id));
+    const singleCurrency = targetAccs.length === 1 ? targetAccs[0].currency : 'BOB';
+
+    let initialBalance = 0;
+    for (const a of targetAccs) {
+      initialBalance += singleCurrency === 'BOB' ? toBOB(a.initialBalance, a.currency, rate) : (Number(a.initialBalance) || 0);
+    }
+
+    let creditCount = 0;
+    let debitCount = 0;
+    let creditSum = 0;
+    let debitSum = 0;
+    let pendingCount = 0;
+    let classifiedCount = 0;
+
+    for (const tx of this.state.transactions) {
+      if (!idSet.has(tx.accountId)) continue;
+      const val = singleCurrency === 'BOB' ? toBOB(tx.amount, tx.currency, rate) : (Number(tx.amount) || 0);
+      if (tx.direction === 'credit') { creditCount += 1; creditSum += val; }
+      else { debitCount += 1; debitSum += val; }
+      if (tx.status === 'pending') pendingCount += 1;
+      else classifiedCount += 1;
+    }
+
+    const quarantineCount = this.state.quarantine.filter((q) => idSet.has(q.accountId)).length;
+    initialBalance = round2(initialBalance);
+    creditSum = round2(creditSum);
+    debitSum = round2(debitSum);
+    return {
+      currency: singleCurrency,
+      initialBalance,
+      creditCount,
+      creditSum,
+      debitCount,
+      debitSum,
+      totalCount: creditCount + debitCount,
+      pendingCount,
+      classifiedCount,
+      quarantineCount,
+      balance: round2(initialBalance + creditSum - debitSum),
+    };
+  }
+
+  getTransactionsForAccount(accountId) {
+    if (!accountId || accountId === 'active') {
+      const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
+      return this.state.transactions
+        .filter((t) => activeIds.has(t.accountId))
+        .sort((a, b) => new Date(b.date) - new Date(a.date));
+    }
+    return this.state.transactions
+      .filter((t) => t.accountId === accountId)
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+  }
+
+  getQuarantineForAccount(accountId) {
+    if (!accountId || accountId === 'active') {
+      const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
+      return this.state.quarantine.filter((q) => !q.accountId || activeIds.has(q.accountId));
+    }
+    return this.state.quarantine.filter((q) => q.accountId === accountId);
+  }
+
+  getPendingTransactions() {
+    const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
+    return this.state.transactions
+      .filter((t) => t.status === 'pending' && activeIds.has(t.accountId))
+      .sort((a, b) => new Date(b.date) - new Date(a.date));
+  }
+
+  addAccount({ name, type = 'bank', currency = 'BOB', initialBalance = 0, color = '#2F7D63', accountNumber = '' }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Ingresa un nombre para la cuenta.');
+    const digits = String(accountNumber || '').replace(/\D/g, '');
+    const last4 = digits.length >= 4 ? digits.slice(-4) : digits;
     const shortCode = cleanName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase().slice(0, 4) || 'CT';
     const acc = {
       id: generateId('acc'),
       name: cleanName,
+      bankName: cleanName,
       shortCode,
       type: type === 'cash' ? 'cash' : 'bank',
       currency: currency === 'USD' ? 'USD' : 'BOB',
       initialBalance: round2(Number(initialBalance) || 0),
       color,
+      accountNumber: accountNumber ? String(accountNumber).trim() : '',
+      accountLast4: last4,
+      matchedRuleId: null,
+      pkg: '',
+      appPatterns: [],
+      includedInAnalysis: true,
       lastReconciledAt: null,
     };
     this.state.accounts.push(acc);
@@ -387,9 +569,9 @@ class FinanceStore {
     return acc;
   }
 
-  getPendingTransactions() {
-    return this.state.transactions.filter((t) => t.status === 'pending').sort((a, b) => new Date(b.date) - new Date(a.date));
-  }
+  /* ==========================================================================
+     Clasificación Inbox Zero, Transferencias, Splits y Conciliación
+     ========================================================================== */
 
   getTransactionById(txId) {
     return this.state.transactions.find((t) => t.id === txId) || null;
@@ -400,12 +582,8 @@ class FinanceStore {
     if (!tx) throw new Error('Movimiento no encontrado.');
     if (!categoryId) throw new Error('Selecciona una categoría del árbol.');
     if (tx.transferGroupId) this._unlinkTransferPartner(tx);
-    tx.status = 'classified';
-    tx.kind = 'normal';
-    tx.categoryId = categoryId;
-    tx.splits = null;
-    tx.targetAccountId = null;
-    tx.transferGroupId = null;
+    tx.status = 'classified'; tx.kind = 'normal'; tx.categoryId = categoryId;
+    tx.splits = null; tx.targetAccountId = null; tx.transferGroupId = null;
     tx.note = String(note || '').trim();
     this.notify();
     return tx;
@@ -445,8 +623,8 @@ class FinanceStore {
       return { primary: tx, counterpart: partner, linkedExisting: true };
     }
 
-    if (!targetAccountId) throw new Error('Selecciona la cuenta destino o el correo a enlazar.');
-    if (targetAccountId === tx.accountId) throw new Error('La cuenta destino debe ser diferente a la cuenta origen.');
+    if (!targetAccountId) throw new Error('Selecciona la cuenta destino.');
+    if (targetAccountId === tx.accountId) throw new Error('La cuenta destino debe ser diferente a la origen.');
     const targetAcc = this.getAccountById(targetAccountId);
     const originAcc = this.getAccountById(tx.accountId);
     if (!targetAcc) throw new Error('Cuenta destino inválida.');
@@ -478,7 +656,6 @@ class FinanceStore {
       transferGroupId: groupId,
       targetAccountId: tx.accountId,
       isAtmWithdrawal: false,
-      isForwarded: false,
       source: 'transfer_auto',
       rawSnippet: '',
       createdAt: new Date().toISOString(),
@@ -495,7 +672,6 @@ class FinanceStore {
     const tx = this.getTransactionById(txId);
     if (!tx) throw new Error('Movimiento no encontrado.');
     if (!Array.isArray(splits) || splits.length < 2) throw new Error('Un pago dividido requiere al menos 2 sub-items.');
-
     const sanitized = splits.map((s) => ({
       id: s.id || generateId('spl'),
       categoryId: s.categoryId,
@@ -509,8 +685,7 @@ class FinanceStore {
     const sumCents = sanitized.reduce((acc, s) => acc + Math.round(s.amount * 100), 0);
     const parentCents = Math.round(tx.amount * 100);
     if (sumCents !== parentCents) {
-      const diff = round2((parentCents - sumCents) / 100);
-      throw new Error(`La suma de los sub-items debe ser exactamente ${tx.amount.toFixed(2)} (diferencia: ${diff.toFixed(2)}).`);
+      throw new Error(`La suma de los sub-items debe ser exactamente ${tx.amount.toFixed(2)}.`);
     }
     if (tx.transferGroupId) this._unlinkTransferPartner(tx);
     tx.status = 'classified'; tx.kind = 'split'; tx.categoryId = null; tx.splits = sanitized;
@@ -520,15 +695,10 @@ class FinanceStore {
   }
 
   _unlinkTransferPartner(tx) {
-    const groupId = tx.transferGroupId;
-    if (!groupId) return;
-    const partner = this.state.transactions.find((t) => t.id !== tx.id && t.transferGroupId === groupId);
+    const partner = this.state.transactions.find((t) => t.id !== tx.id && t.transferGroupId === tx.transferGroupId);
     if (partner) {
-      if (partner.source === 'transfer_auto') {
-        this.state.transactions = this.state.transactions.filter((t) => t.id !== partner.id);
-      } else {
-        partner.status = 'pending'; partner.kind = 'normal'; partner.transferGroupId = null; partner.targetAccountId = null;
-      }
+      if (partner.source === 'transfer_auto') this.state.transactions = this.state.transactions.filter((t) => t.id !== partner.id);
+      else { partner.status = 'pending'; partner.kind = 'normal'; partner.transferGroupId = null; partner.targetAccountId = null; }
     }
   }
 
@@ -555,7 +725,7 @@ class FinanceStore {
       amount: num,
       currency: acc.currency,
       direction,
-      glosa: String(glosa || (acc.type === 'cash' ? 'Gasto en efectivo' : 'Movimiento manual')).trim(),
+      glosa: String(glosa || 'Movimiento manual').trim(),
       note: String(note || '').trim(),
       status: 'classified',
       kind: 'normal',
@@ -564,7 +734,6 @@ class FinanceStore {
       transferGroupId: null,
       targetAccountId: null,
       isAtmWithdrawal: false,
-      isForwarded: false,
       source: 'manual',
       rawSnippet: '',
       createdAt: new Date().toISOString(),
@@ -574,24 +743,24 @@ class FinanceStore {
     return tx;
   }
 
-  resolveQuarantine(qId, { accountId, amount, currency = 'BOB', direction = 'debit', isAtmWithdrawal = false, glosa = '', date = null }) {
+  resolveQuarantine(qId, { accountId, amount, currency = 'BOB', direction = 'debit', isAtmWithdrawal = false, glosa = '' }) {
     const idx = this.state.quarantine.findIndex((q) => q.id === qId);
     if (idx === -1) throw new Error('Elemento de cuarentena no encontrado.');
     const q = this.state.quarantine[idx];
     const num = round2(Number(amount));
-    if (!Number.isFinite(num) || num <= 0) throw new Error('Ingresa un monto válido mayor a 0.');
+    if (!Number.isFinite(num) || num <= 0) throw new Error('Ingresa un monto mayor a 0.');
     const acc = this.getAccountById(accountId) || this.state.accounts[0];
-    if (!acc) throw new Error('Crea una cuenta antes de resolver este correo.');
+    if (!acc) throw new Error('Activa o crea una cuenta antes de resolver.');
     const tx = {
       id: generateId('tx'),
       messageId: q.messageId,
       accountId: acc.id,
       bankName: q.bankName || acc.name,
-      date: date ? new Date(date).toISOString() : q.date || new Date().toISOString(),
+      date: q.date || new Date().toISOString(),
       amount: num,
       currency: currency || acc.currency,
       direction: direction === 'credit' ? 'credit' : 'debit',
-      glosa: String(glosa || q.subject || 'Movimiento rescatado').trim(),
+      glosa: String(glosa || q.notifTitle || 'Movimiento rescatado').trim(),
       note: '',
       status: 'pending',
       kind: 'normal',
@@ -600,9 +769,15 @@ class FinanceStore {
       transferGroupId: null,
       targetAccountId: null,
       isAtmWithdrawal: Boolean(isAtmWithdrawal),
-      isForwarded: Boolean(q.isForwarded),
       source: 'quarantine_resolved',
-      rawSnippet: String(q.rawBody || '').slice(0, 280),
+      notifId: q.messageId,
+      notifPkg: q.notifPkg || '',
+      notifApp: q.notifApp || '',
+      notifTitle: q.notifTitle || '',
+      notifBody: q.rawBody || '',
+      detectedAccountNumber: q.detectedAccountNumber || '',
+      detectedAccountLast4: q.detectedAccountLast4 || '',
+      rawSnippet: String(q.rawBody || '').slice(0, 260),
       createdAt: new Date().toISOString(),
     };
     this.state.quarantine.splice(idx, 1);
@@ -628,7 +803,6 @@ class FinanceStore {
 
     let adjustmentTx = null;
     if (delta !== 0) {
-      const isCredit = delta > 0;
       adjustmentTx = {
         id: generateId('tx'),
         messageId: null,
@@ -637,8 +811,8 @@ class FinanceStore {
         date: nowIso,
         amount: Math.abs(delta),
         currency: acc.currency,
-        direction: isCredit ? 'credit' : 'debit',
-        glosa: isCredit ? 'Ajuste por conciliación (intereses / saldo a favor)' : 'Ajuste por conciliación (comisión / gasto no registrado)',
+        direction: delta > 0 ? 'credit' : 'debit',
+        glosa: delta > 0 ? 'Ajuste por conciliación (intereses / saldo a favor)' : 'Ajuste por conciliación (comisión / gasto no registrado)',
         note: String(note || `Saldo anterior: ${current.toFixed(2)} → real: ${target.toFixed(2)}`).trim(),
         status: 'classified',
         kind: 'adjustment',
@@ -647,7 +821,6 @@ class FinanceStore {
         transferGroupId: null,
         targetAccountId: null,
         isAtmWithdrawal: false,
-        isForwarded: false,
         source: 'reconciliation',
         rawSnippet: '',
         createdAt: nowIso,
@@ -665,7 +838,7 @@ class FinanceStore {
     if (parentId) {
       const parent = getCategoryById(this.state.categories, parentId);
       if (!parent) throw new Error('Categoría padre no encontrada.');
-      if (parent.type === 'system') throw new Error('No se pueden agregar subcategorías a Ajustes del sistema.');
+      if (parent.type === 'system') throw new Error('No se pueden agregar subcategorías a Ajustes.');
       resolvedType = parent.type;
     }
     const cat = { id: generateId(resolvedType === 'income' ? 'inc' : 'exp'), name: cleanName, parentId: parentId || null, type: resolvedType, color: color || '#2F7D63' };
@@ -686,7 +859,7 @@ class FinanceStore {
   deleteCategory(catId) {
     const cat = getCategoryById(this.state.categories, catId);
     if (!cat) throw new Error('Categoría no encontrada.');
-    if (cat.protected || cat.id === SYSTEM_ADJUSTMENTS_ID) throw new Error('Esta categoría del sistema no se puede eliminar.');
+    if (cat.protected || cat.id === SYSTEM_ADJUSTMENTS_ID) throw new Error('No se puede eliminar la categoría del sistema.');
     const fallbackId = cat.parentId || this.state.categories.find((c) => c.id !== cat.id && c.type === cat.type && c.parentId === null)?.id || SYSTEM_ADJUSTMENTS_ID;
     for (const child of this.state.categories) if (child.parentId === cat.id) child.parentId = cat.parentId;
     for (const tx of this.state.transactions) {
@@ -699,14 +872,13 @@ class FinanceStore {
 
   saveBankRule(ruleData) {
     const cleanName = String(ruleData.name || '').trim();
-    if (!cleanName) throw new Error('Ingresa el nombre del banco.');
+    if (!cleanName) throw new Error('Ingresa el nombre del banco o app.');
     const toList = (val) => Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : String(val || '').split(',').map((v) => v.trim()).filter(Boolean);
     const normalized = {
       id: ruleData.id || generateId('rule'),
       name: cleanName,
-      senderPatterns: toList(ruleData.senderPatterns),
-      accountId: ruleData.accountId || null,
-      usdAccountId: ruleData.usdAccountId || null,
+      color: ruleData.color || '#356E9E',
+      appPatterns: toList(ruleData.appPatterns),
       debitKeywords: toList(ruleData.debitKeywords),
       creditKeywords: toList(ruleData.creditKeywords),
       atmKeywords: toList(ruleData.atmKeywords),
@@ -726,9 +898,15 @@ class FinanceStore {
     this.notify();
   }
 
+  /* ==========================================================================
+     Análisis filtrado estrictamente a cuentas activas (includedInAnalysis !== false)
+     ========================================================================== */
+
   getFilteredAnalytics({ range = 'month', startDate = '', endDate = '', accountId = 'all' } = {}) {
     const { start, end } = getDateRangeBounds(range, startDate, endDate);
     const rate = this.state.settings.exchangeRate || DEFAULT_EXCHANGE_RATE;
+    const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
+
     const entries = [];
     let excludedTransfersCount = 0;
     let excludedTransfersTotalBOB = 0;
@@ -737,7 +915,11 @@ class FinanceStore {
 
     for (const tx of this.state.transactions) {
       if (tx.status !== 'classified') continue;
-      if (accountId !== 'all' && tx.accountId !== accountId) continue;
+      if (accountId === 'all' || accountId === 'active') {
+        if (!activeIds.has(tx.accountId)) continue;
+      } else if (tx.accountId !== accountId) {
+        continue;
+      }
       const txDate = new Date(tx.date);
       if (start && txDate < start) continue;
       if (end && txDate > end) continue;
@@ -819,20 +1001,24 @@ class FinanceStore {
     if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) {
       throw new Error('El archivo JSON no tiene el formato válido de Finanzas.');
     }
-    if (!Array.isArray(parsed.categories)) parsed.categories = DEFAULT_CATEGORIES;
+    parsed.version = SCHEMA_VERSION;
+    parsed.isDemo = false;
+    parsed.accounts = parsed.accounts.map((a) => ({ ...a, includedInAnalysis: a.includedInAnalysis !== false }));
+    if (!Array.isArray(parsed.categories) || !parsed.categories.length) parsed.categories = DEFAULT_CATEGORIES;
     if (!parsed.categories.some((c) => c.id === SYSTEM_ADJUSTMENTS_ID)) {
       parsed.categories.push(DEFAULT_CATEGORIES.find((c) => c.id === SYSTEM_ADJUSTMENTS_ID));
     }
+    parsed.rawNotifications = Array.isArray(parsed.rawNotifications) ? parsed.rawNotifications : [];
+    parsed.processedNotifIds = Array.isArray(parsed.processedNotifIds) ? parsed.processedNotifIds : [];
     parsed.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
     parsed.bankRules = Array.isArray(parsed.bankRules) ? parsed.bankRules : DEFAULT_BANK_RULES;
-    parsed.processedMessageIds = Array.isArray(parsed.processedMessageIds) ? parsed.processedMessageIds : [];
-    parsed.settings = {
-      exchangeRate: DEFAULT_EXCHANGE_RATE,
+    parsed.androidSync = {
+      listenerEnabled: null,
       lastSyncAt: null,
-      lastDriveSyncAt: null,
-      autoSyncDrive: true,
-      demoBannerDismissed: true,
-      ...(parsed.settings || {}),
+      pendingAckIds: [],
+      remainingOnPhone: 0,
+      seenApps: [],
+      ...(parsed.androidSync || {}),
     };
     this.replaceState(parsed, { fromRemote });
   }

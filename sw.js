@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bitacora-cache-v37';
+const CACHE_NAME = 'bitacora-cache-v38';
 
 /* El MP3 NO se cachea aquí: la app lo guarda en IndexedDB y el Service Worker
    no debe interferir con su descarga. */
@@ -13,7 +13,8 @@ const URLS_TO_CACHE = [
   './finanzas/models.js',
   './finanzas/parser.js',
   './finanzas/store.js',
-  './finanzas/google-sync.js',
+  './finanzas/android-bridge.js',
+  './finanzas/drive-sync.js',
   './finanzas/charts.js',
   './finanzas/ui-inbox.js',
   './finanzas/ui-views.js'
@@ -42,11 +43,10 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  /* No interceptar el inicio de sesión ni las APIs de Google (Drive, Calendar, Gmail) */
+  /* No interceptar el inicio de sesión ni las APIs de Google (Drive, Calendar) */
   if (url.hostname === 'accounts.google.com' ||
       url.hostname === 'apis.google.com' ||
       url.hostname === 'www.googleapis.com' ||
-      url.hostname === 'gmail.googleapis.com' ||
       url.hostname === 'oauth2.googleapis.com') return;
 
   /* Audio y otros recursos de otros dominios: que los maneje el navegador directamente */

@@ -5034,8 +5034,18 @@ function defaultState(){
   window.addEventListener('storage',function(e){if(e.key===NATIVE_PENDING_KEY&&!e.newValue)reconcileNativeAcrossTabs();});
   function handleNativeReturn(){
     if(!dataReady)return;
-    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled');
-    if(id||cancel){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled'),finNotif=hash.get('fin-notif');
+    if(id||cancel||finNotif){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    if(finNotif){
+      activeTab='finanzas';
+      if(window.BitacoraFinanzas&&typeof window.BitacoraFinanzas.receiveAndroidPayload==='function'){
+        window.BitacoraFinanzas.receiveAndroidPayload(finNotif);
+      }else{
+        window.__pendingFinNotifPayload=finNotif;
+      }
+      render();
+      window.scrollTo(0,0);
+    }
     if(id&&nativeWaiting())receiveNativeAck(id,Number(hash.get('started')),Number(hash.get('ends')));
     else if(id&&nativeTimerData.sent[id]){
       var start=Number(hash.get('started')),end=Number(hash.get('ends')),sent=nativeTimerData.sent[id];
@@ -5072,7 +5082,7 @@ function defaultState(){
       var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
     }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
-    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.1.0/bitacora-alarmas-2.1.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
   }
   function addIndependentTimer(){
     if(emergencyActive()){showToast("Reactiva el sistema para añadir temporizadores.");return;}
@@ -6690,7 +6700,7 @@ function defaultState(){
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
       '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.1.0/bitacora-alarmas-2.1.0.apk">Actualizar puente</a>' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk">Actualizar puente</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
         '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
         '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
@@ -8054,8 +8064,7 @@ function defaultState(){
 
   /* ===================== Google Drive Sync ===================== */
   var DRIVE_CLIENT_ID   = "24854889316-jrsj155n0noevb59tt6683m13gbcajm5.apps.googleusercontent.com";
-  var GMAIL_SCOPE       = "https://www.googleapis.com/auth/gmail.readonly";
-  var DRIVE_SCOPE       = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.app.created " + GMAIL_SCOPE;
+  var DRIVE_SCOPE       = "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.app.created";
   var DRIVE_FILENAME    = "bitacora_master_backup.json";
   var DRIVE_SPACES      = "appDataFolder";
   var DRIVE_API         = "https://www.googleapis.com/drive/v3/files";
@@ -8066,7 +8075,7 @@ function defaultState(){
   var driveAccessToken=null,driveTokenClient=null,driveTokenExpiry=0,driveUserEmail=null;
   var driveRefreshTimer=null,driveIsReconnecting=false,driveReconnectTimeout=null;
   var driveAuthAttempt=null,driveAuthSequence=0,driveSessionLoaded=false,driveHadSession=false;
-  var driveIdentityPending=null,driveAccountVerified=false,driveGmailGranted=false;
+  var driveIdentityPending=null,driveAccountVerified=false;
   var googleBridgeListeners=[];
   function getGoogleBridgeState(){
     return {
@@ -8074,7 +8083,6 @@ function defaultState(){
       tokenValid:driveTokenValid(),
       email:driveUserEmail||null,
       hadSession:!!(driveHadSession||driveUserEmail),
-      gmailGranted:!!driveGmailGranted,
       waiting:!!(driveAuthAttempt||driveIdentityPending)
     };
   }
@@ -8086,7 +8094,7 @@ function defaultState(){
   }
   function driveTokenValid(){return typeof driveAccessToken==='string'&&!!driveAccessToken&&Date.now()<driveTokenExpiry;}
   function saveDriveSession(){
-    try{localStorage.setItem(DRIVE_SESSION_KEY,JSON.stringify({email:driveUserEmail||null,accessToken:driveAccessToken||null,tokenExpiry:driveTokenExpiry||0,accountVerified:driveAccountVerified,gmailGranted:!!driveGmailGranted,connectedAt:Date.now()}));}catch(e){}
+    try{localStorage.setItem(DRIVE_SESSION_KEY,JSON.stringify({email:driveUserEmail||null,accessToken:driveAccessToken||null,tokenExpiry:driveTokenExpiry||0,accountVerified:driveAccountVerified,connectedAt:Date.now()}));}catch(e){}
   }
   function loadDriveSession(){
     try{var value=JSON.parse(localStorage.getItem(DRIVE_SESSION_KEY)||'null');return value&&typeof value==='object'&&!Array.isArray(value)?value:null;}catch(e){return null;}
@@ -8172,7 +8180,6 @@ function defaultState(){
     finishDriveAuthAttempt(attempt);attempt.pending=null;
     driveAccessToken=response.access_token;driveTokenExpiry=Date.now()+lifetime*1000;
     driveHadSession=true;driveAccountVerified=false;driveUserEmail=null;
-    driveGmailGranted=typeof google.accounts.oauth2.hasGrantedAllScopes==='function'?google.accounts.oauth2.hasGrantedAllScopes(response,GMAIL_SCOPE):false;
     driveIdentityPending={token:driveAccessToken,pending:pending,calendarGranted:typeof google.accounts.oauth2.hasGrantedAllScopes==='function'&&google.accounts.oauth2.hasGrantedAllScopes(response,CAL_SCOPE)};
     saveDriveSession();startTokenRefreshTimer();startRemoteCheckTimer();updateDriveAuthUI();notifyGoogleBridge();
     setBackupStatus('success','Acceso a Drive confirmado. Tu bitácora local se conserva.');showToast('✅ Conectado a Google Drive.');
@@ -8207,7 +8214,7 @@ function defaultState(){
     try{localStorage.setItem('bitacora_google_autorenew_paused','true');}catch(e){}
     driveAuthSequence++;
     if(driveAuthAttempt)finishDriveAuthAttempt(driveAuthAttempt);
-    driveIdentityPending=null;driveAccessToken=null;driveTokenExpiry=0;driveUserEmail=null;driveHadSession=false;driveAccountVerified=false;driveGmailGranted=false;
+    driveIdentityPending=null;driveAccessToken=null;driveTokenExpiry=0;driveUserEmail=null;driveHadSession=false;driveAccountVerified=false;
     stopTokenRefreshTimer();stopRemoteCheckTimer();clearDriveSession();clearKnownDriveAccountVersion();updateDriveAuthUI();notifyGoogleBridge();
     showToast('Drive desconectado de esta aplicación. Tus datos locales se conservan.');
   }
@@ -8229,7 +8236,6 @@ function defaultState(){
     var saved=loadDriveSession();if(!saved){updateDriveAuthUI();notifyGoogleBridge();return;}
     driveUserEmail=typeof saved.email==='string'?saved.email:null;driveHadSession=true;
     driveAccountVerified=saved.accountVerified===true||(saved.accountVerified===undefined&&!!driveUserEmail);
-    driveGmailGranted=saved.gmailGranted===true;
     if(!driveAccountVerified)clearKnownDriveAccountVersion();
     if(typeof saved.accessToken==='string'&&saved.accessToken&&Number.isFinite(saved.tokenExpiry)&&saved.tokenExpiry>Date.now()&&saved.tokenExpiry<=Date.now()+86400000){
       driveAccessToken=saved.accessToken;driveTokenExpiry=saved.tokenExpiry;startTokenRefreshTimer();startRemoteCheckTimer();checkForRemoteUpdates();
@@ -8274,9 +8280,8 @@ function defaultState(){
   }
   document.addEventListener('click',onAppGesture,true);
 
-  /* Puente compartido para el módulo Finanzas (mismo OAuth, persistencia y Drive appDataFolder) */
+  /* Puente compartido para respaldo Drive aislado de Finanzas (bitacora_finanzas_backup.json) */
   window.BitacoraGoogleBridge = {
-    GMAIL_SCOPE: GMAIL_SCOPE,
     getAuthState: getGoogleBridgeState,
     onAuthChange: function(fn){
       if(typeof fn!=='function')return function(){};
@@ -8284,21 +8289,20 @@ function defaultState(){
       return function(){googleBridgeListeners=googleBridgeListeners.filter(function(f){return f!==fn;});};
     },
     showToast: function(msg){showToast(msg);},
-    requestFreshGmailAuth: function(){
+    requestDriveAuth: function(){
       return new Promise(function(resolve,reject){
         if(!initDriveTokenClient()){reject(new Error('Google todavía no está disponible. Comprueba la conexión.'));return;}
         if(driveAuthAttempt||driveIdentityPending){reject(new Error('Ya hay una autorización de Google en curso.'));return;}
         var started=requestDriveAuthorization(function(){
           if(driveTokenValid())resolve(driveAccessToken);
-          else reject(new Error('No se pudo obtener el token de Google.'));
+          else reject(new Error('No se pudo obtener el token de Google Drive.'));
         });
         if(!started)reject(new Error('No se pudo abrir la ventana de Google.'));
       });
     },
-    ensureGmailToken: function(opts){
-      var requireGmail=!!(opts&&opts.requireGmail);
-      if(driveTokenValid()&&(!requireGmail||driveGmailGranted))return Promise.resolve(driveAccessToken);
-      return window.BitacoraGoogleBridge.requestFreshGmailAuth();
+    ensureDriveToken: function(){
+      if(driveTokenValid())return Promise.resolve(driveAccessToken);
+      return window.BitacoraGoogleBridge.requestDriveAuth();
     }
   };
 

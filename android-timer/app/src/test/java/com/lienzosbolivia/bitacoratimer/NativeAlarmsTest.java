@@ -44,7 +44,13 @@ public class NativeAlarmsTest {
         assertTrue(tags.contains(first));assertTrue(tags.contains(second));
         service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).setAction("stop").putExtra("id",first),0,3);
         tags.clear();for(android.service.notification.StatusBarNotification n:nm.getActiveNotifications())tags.add(n.getTag());
-        assertFalse(tags.contains(first));assertTrue(tags.contains(second));controller.destroy();
+        assertFalse(tags.contains(first));
+        assertFalse(Shadows.shadowOf(service).isForegroundStopped());
+        assertEquals(7100,Shadows.shadowOf(service).getLastForegroundNotificationId());
+        android.app.Notification remaining=Shadows.shadowOf(service).getLastForegroundNotification();
+        assertNotNull(remaining);
+        assertEquals("Dos",String.valueOf(remaining.extras.getCharSequence(android.app.Notification.EXTRA_TEXT)));
+        controller.destroy();
     }
 
     @Test public void dailyCleanupRemovesOnlyPriorDayHistoryAndPreservesUpcomingAlarm()throws Exception{
