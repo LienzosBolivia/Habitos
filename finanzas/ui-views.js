@@ -589,7 +589,7 @@ export function renderSettingsView(container, ctx) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-set-pull" data-fin-auth="1">📲 Traer notificaciones del celular</button>
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-set-setup" data-fin-auth="1">Activar permiso / elegir apps</button>
-          <a class="fin-btn fin-btn-ghost fin-btn-sm" href="${escapeHtml(APK_URL)}" target="_blank" rel="noopener">Descargar APK v2.2.0</a>
+          <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar APK v2.2.0</a>
         </div>
       </section>
 

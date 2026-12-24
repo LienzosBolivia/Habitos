@@ -139,7 +139,7 @@ export function renderInboxView(container, ctx) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-primary" id="fin-onboard-sync" data-fin-auth="1">📲 Traer notificaciones del celular</button>
           <button type="button" class="fin-btn fin-btn-secondary" id="fin-onboard-setup" data-fin-auth="1">Activar permiso en Android</button>
-          <a class="fin-btn fin-btn-ghost" href="${escapeHtml(APK_URL)}" target="_blank" rel="noopener">Descargar / actualizar APK v2.2.0</a>
+          <a class="fin-btn fin-btn-secondary" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar app Android v2.2.0</a>
         </div>
         <p class="fin-hint" style="margin-top:10px;">
           Si quieres probar una notificación real antes de esperar a que llegue una compra, abre la app Android y pulsa <strong>"Probar notificación de ejemplo (BNB)"</strong>.

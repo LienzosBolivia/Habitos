@@ -5082,7 +5082,7 @@ function defaultState(){
       var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
     }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
-    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk';install.textContent='Actualizar puente';box.appendChild(install);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk';install.download='bitacora-alarmas-2.2.0.apk';install.textContent='⬇ Descargar app Android (v2.2.0)';box.appendChild(install);
   }
   function addIndependentTimer(){
     if(emergencyActive()){showToast("Reactiva el sistema para añadir temporizadores.");return;}
@@ -6699,8 +6699,8 @@ function defaultState(){
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
-      '<details class="block alarm-settings"><summary>🔔 Alarmas</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk">Actualizar puente</a>' +
+      '<details class="block alarm-settings"><summary>🔔 Alarmas y app Android</summary><div class="alarm-controls">' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar app Android (v2.2.0)</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
         '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
         '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
