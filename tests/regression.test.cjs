@@ -24,7 +24,7 @@ const instrumented = source.replace('  /* ===================== Arranque =======
     periodSummary, openAIPlanPreview, validateAIPlan, generateAIPlan, resetAll,
     rpgState,xpForLevel,nowMs,openShopModal,welcomeAvailability,claimWelcomePack,
       beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,handleNativeReturn,refreshGoogleFromGesture,
-      studyList,pendingStudy,settleStudies,resolveStudy,closeStudyProof,openStudyProof,
+      studyList,pendingStudy,activeStudy,settleStudies,resolveStudy,closeStudyProof,openStudyProof,
       get nativeRequest(){return nativeRequest;},
     setNativeLaunch(fn){launchNativeTimer=fn;},
     useRpgItem,useBooster,checkDeadlineAlarms,enableAlarm,taskCoinAmount,openEditEvidenceModal,openViewEvidenceModal,saveEvidence,addCoins,useCoin,buyShopItem,updateLiveTimers,tickCoins,markDone,unmarkDone,creditCompletionCoins,
@@ -647,11 +647,20 @@ test('pending task evidence saves independently, shows pending in gallery, then 
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),2);assert.ok(await page.evaluate(()=>appTest.state.log[appTest.todayStr()]['pending-evidence']));
 }));
 
-test('study stone is free, starts after Android receipt, resumes after thirty minutes and requires an image to become a task',async()=>withPage(async page=>{
+test('study stone is free, keeps system active as unique exception after Android receipt, has no pause/finish button, and requires an image after 30 min',async()=>withPage(async page=>{
   await page.evaluate(async()=>{window.studyClock=Date.now();appTest.setNow(()=>window.studyClock);await appTest.seed({coins:{balance:0},tracking:{status:'thinking',startTime:window.studyClock,sessionEndsAt:window.studyClock+7200000}});Object.defineProperty(navigator,'userAgent',{value:'Android Chrome'});appTest.setNativeLaunch(uri=>window.studyIntent=uri);appTest.openShopModal();});
   await page.locator('[data-rpg-buy="study"]').click();assert.equal(await page.evaluate(()=>appTest.state.coins.balance),0);await page.locator('[data-section="inventory"]').first().click();await page.locator('[data-rpg-use="study"]').click();await page.locator('#nativeLabel').fill('Historia de Bolivia');await page.locator('#nativeSetupModal button[type="submit"]').click();await page.waitForFunction(()=>appTest.nativeRequest?.seconds===1800);
   assert.equal(await page.evaluate(()=>appTest.rpgState().inv.study),1);assert.equal(await page.evaluate(()=>appTest.studyList().length),0);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
-  await page.evaluate(async()=>{const p=appTest.nativeRequest,n=Date.now();await appTest.receiveNativeAck(p.nonce,n,n+1800000);window.studyClock=appTest.studyList()[0].endsAt+1;appTest.updateLiveTimers();});await page.locator('#studyProofModal').waitFor();assert.equal(await page.locator('#studyProofSubmit').isDisabled(),true);assert.equal(await page.locator('#studyProofModal textarea').count(),0);assert.equal(await page.evaluate(()=>appTest.state.coins.breakUntil),0);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
+  await page.evaluate(async()=>{const p=appTest.nativeRequest,n=Date.now();await appTest.receiveNativeAck(p.nonce,n,n+1800000);});
+  assert.equal(await page.evaluate(()=>!appTest.state.coins.breakUntil),true);
+  await page.locator('[data-tab="hoy"]').click();
+  await page.locator('.study-panel.study-panel-active').waitFor();
+  assert.equal(await page.locator('.study-panel [data-live-study-countdown]').count(),1);
+  assert.equal(await page.locator('.study-panel button').count(),0);
+  assert.equal(await page.evaluate(()=>document.querySelector('.ms-label').textContent.includes('Sistema apagado')),false);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.evaluate(async()=>{const p=appTest.state.tracking.status;window.prevStatusDuringStudy=p;const h={id:'h_study_chk',text:'Hábito paralelo',days:[0,1,2,3,4,5,6]};appTest.state.habits.push(h);const ds=appTest.todayStr();appTest.state.tracking.status='task';appTest.state.tracking.taskId=h.id;appTest.state.tracking.taskDs=ds;appTest.state.tracking.startTime=window.studyClock;appTest.pauseTask();appTest.state.habits=[];window.studyClock=appTest.studyList()[0].endsAt+1;appTest.updateLiveTimers();});
+  await page.locator('#studyProofModal').waitFor();assert.equal(await page.locator('#studyProofSubmit').isDisabled(),true);assert.equal(await page.locator('#studyProofModal textarea').count(),0);assert.equal(await page.evaluate(()=>!appTest.state.coins.breakUntil),true);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),0);
   const screenshot=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=640;c.height=480;const ctx=c.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,640,480);ctx.fillStyle='black';ctx.fillText('Historia de Bolivia — apuntes de estudio',20,50);return c.toDataURL('image/png').split(',')[1];});await page.locator('#studyScreenshot').setInputFiles({name:'captura-estudio.png',mimeType:'image/png',buffer:Buffer.from(screenshot,'base64')});await page.waitForFunction(()=>!document.querySelector('#studyProofSubmit').disabled);await page.locator('#studyProofSubmit').click();await page.waitForFunction(()=>appTest.studyList()[0]?.status==='submitted'&&appTest.state.coins.balance===2);
   assert.equal(await page.evaluate(()=>appTest.state.oneoff[0].text),'Estudio: Historia de Bolivia');assert.equal(await page.locator('#studyProofModal').count(),0);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.reload();await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);assert.equal(await page.evaluate(()=>appTest.state.oneoff.length),1);assert.equal(await page.evaluate(()=>appTest.state.coins.balance),2);

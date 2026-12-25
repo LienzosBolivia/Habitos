@@ -16,7 +16,7 @@ function openApp(){
   w.eval(script.replace('  /* ===================== Arranque ===================== */\n  init();',`
     window.api={
       isNativeAndroid,useAndroidAlarms,cancelArmedTimer,beginNativeRequest,receiveNativeAck,cancelNativeRequest,dispatchNativeRequest,nativeWaiting,recoverNativeRequest,handleNativeReturn,refreshGoogleFromGesture,
-      studyList,pendingStudy,settleStudies,resolveStudy,openStudyProof,closeStudyProof,validateStudySessions,collectStudyPenalty,
+      studyList,pendingStudy,activeStudy,breakActive,settleStudies,resolveStudy,openStudyProof,closeStudyProof,validateStudySessions,collectStudyPenalty,
       setStudyCommit(fn){commitStudyOutcome=fn;},commitStudyOutcome,
       get nativeRequest(){return nativeRequest;},
       toggleNativeAuto,maybeOpenNativeTimer,
@@ -1132,10 +1132,12 @@ async function studyFixture(a,w,balance=10){
 }
 const studyCapture='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0x8AAAAASUVORK5CYII=';
 
-test('free study stone pauses for thirty minutes without an early task and resumes before asking for proof',()=>fixture(async({a,w})=>{
-  const x=await studyFixture(a,w),s=a.studyList()[0];assert.equal(a.state.coins.balance,10);assert.equal(a.rpgState().inv.study,0);assert.equal(s.endsAt-s.startedAt,1800000);assert.equal(a.state.tracking.startTime,null);assert.equal(a.state.oneoff.length,0);
+test('free study stone keeps the system active as a unique passive exception with no early finish or pause button',()=>fixture(async({a,w})=>{
+  const x=await studyFixture(a,w),s=a.studyList()[0];assert.equal(a.state.coins.balance,10);assert.equal(a.rpgState().inv.study,0);assert.equal(s.endsAt-s.startedAt,1800000);assert.ok(!a.state.coins.breakUntil);assert.equal(a.breakActive(),false);assert.equal(a.state.tracking.status,'thinking');assert.equal(a.state.tracking.startTime,s.startedAt);assert.equal(a.state.oneoff.length,0);
+  a.openShopModal();w.document.querySelector('[data-tab="hoy"]').click();const panel=w.document.querySelector('.study-panel.study-panel-active');assert.ok(panel);assert.match(panel.textContent,/Permiso únicamente para ver\/estudiar/);assert.ok(panel.querySelector('[data-live-study-countdown]'));assert.equal(panel.querySelectorAll('button').length,0);
+  const ds=a.todayStr();a.state.oneoff.push({id:'work-during-study',text:'Trabajo mientras corre la piedra',date:ds});a.playTask(ds,'work-during-study',null,600);assert.equal(a.state.tracking.status,'task');assert.equal(a.state.tracking.taskId,'work-during-study');assert.equal(a.activeStudy().id,s.id);a.pauseTask();a.state.oneoff=[];
   x.advance(900000);a.tickCoins();a.settleStudies();assert.equal(s.status,'active');assert.equal(await a.resolveStudy(s.id,studyCapture,false),false);
-  x.advance(900000);a.tickCoins();a.settleStudies();await a.persist();assert.equal(s.status,'pending');assert.equal(a.state.tracking.startTime,s.endsAt);assert.equal(a.state.oneoff.length,0);assert.ok(w.document.querySelector('#studyScreenshot'));assert.equal(w.document.querySelector('#studyScreenshot').hasAttribute('capture'),false);
+  x.advance(900000);a.tickCoins();a.settleStudies();await a.persist();assert.equal(s.status,'pending');assert.equal(a.state.tracking.status,'thinking');assert.ok(a.state.tracking.startTime);assert.equal(a.state.oneoff.length,0);assert.ok(w.document.querySelector('#studyScreenshot'));assert.equal(w.document.querySelector('#studyScreenshot').hasAttribute('capture'),false);
   a.closeStudyProof();a.settleStudies();assert.equal(a.state.coins.balance,10);a.rpgState().inv.study=1;assert.equal(a.useRpgItem('study'),false);assert.equal(a.rpgState().inv.study,1);
 }));
 
@@ -1159,7 +1161,7 @@ test('failed atomic study save leaves the claim pending with no orphan task, ima
 
 test('Android study activation waits for the real alarm receipt and leaves the session deadline unchanged',()=>fixture(async({a,w})=>{
   const x=await androidFixture(a,w);a.rpgState().inv.study=1;const end=a.state.tracking.sessionEndsAt;a.useRpgItem('study');assert.equal(w.document.querySelector('#nativeDuration'),null);submitNativeForm(w,null,'Historia de Bolivia');const p=await x.ready();assert.equal(p.seconds,1800);assert.equal(a.studyList().length,0);assert.equal(a.rpgState().inv.study,1);
-  x.advance(60000);await x.ack();const s=a.studyList()[0];assert.equal(s.startedAt,x.now);assert.equal(a.state.coins.breakUntil,x.now+1800000);assert.equal(a.rpgState().inv.study,0);assert.equal(a.state.tracking.sessionEndsAt,end);assert.equal(a.state.oneoff.length,0);assert.equal(a.state.coins.balance,5);
+  x.advance(60000);await x.ack();const s=a.studyList()[0];assert.equal(s.startedAt,x.now);assert.equal(s.endsAt,x.now+1800000);assert.ok(!a.state.coins.breakUntil);assert.equal(a.state.tracking.startTime,x.now);assert.ok(Object.values(a.state.nativeArmed||{}).some(e=>e.sourceKey==='study'&&e.at===s.endsAt));assert.equal(a.rpgState().inv.study,0);assert.equal(a.state.tracking.sessionEndsAt,end);assert.equal(a.state.oneoff.length,0);assert.equal(a.state.coins.balance,5);
 }));
 
 test('study state restores pending delivery and rejects altered duration or penalty receipts in backups',()=>fixture(async({a,w})=>{

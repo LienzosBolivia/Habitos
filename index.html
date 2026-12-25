@@ -1194,6 +1194,63 @@
     flex-wrap:wrap;
   }
   .study-panel p,#studyProofModal p{overflow-wrap:anywhere;}
+  .study-panel.study-panel-active{
+    margin-top:12px;
+    border-color:rgba(201,151,74,0.45);
+    background:linear-gradient(135deg,rgba(201,151,74,0.12),rgba(15,35,51,0.72));
+  }
+  .study-panel-head{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    justify-content:space-between;
+    gap:8px;
+    margin-bottom:8px;
+  }
+  .study-panel-badge{
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+    font-family:var(--font-mono);
+    font-size:11px;
+    font-weight:600;
+    letter-spacing:0.02em;
+    color:var(--brass-100);
+    background:rgba(201,151,74,0.2);
+    border:1px solid rgba(227,189,124,0.42);
+    border-radius:999px;
+    padding:4px 10px;
+    max-width:100%;
+    overflow-wrap:anywhere;
+  }
+  .study-live-timer{
+    font-family:var(--font-mono);
+    font-size:15px;
+    font-weight:600;
+    color:var(--brass-300);
+    background:rgba(10,27,39,0.6);
+    border:1px solid rgba(201,151,74,0.35);
+    border-radius:8px;
+    padding:3px 9px;
+    white-space:nowrap;
+  }
+  .study-panel-permission{
+    margin:6px 0;
+    font-size:13.5px;
+    line-height:1.45;
+    color:var(--text-light);
+    overflow-wrap:anywhere;
+  }
+  .study-panel-permission strong{
+    color:var(--brass-100);
+  }
+  .study-panel-rule{
+    margin:6px 0 0;
+    font-size:12px;
+    line-height:1.45;
+    color:var(--text-muted);
+    overflow-wrap:anywhere;
+  }
   .task-main-row{
     display:flex;
     flex-wrap:wrap;
@@ -2296,7 +2353,10 @@
               var ms = d ? Date.parse(d) : NaN;
               if (!isFinite(ms)) return reject(new Error("no-date-header"));
               var rtt = (perf() !== null && t0 !== null) ? (perf() - t0) : 0;
-              resolve({ t: ms + rtt / 2, p: perf() });
+              var pNow = perf(), est = ms + rtt / 2, cur = now();
+              /* El encabezado HTTP Date tiene resolución de 1 s: si el reloj ya coincide dentro de ese segundo, no retroceder. */
+              if (cur >= ms && cur < ms + 1000) est = cur;
+              resolve({ t: est, p: pNow });
             })
             .catch(function(e){ clearTimeout(timer); reject(e); });
           return;
@@ -2913,7 +2973,7 @@ function defaultState(){
 
   /* RPG 3.0: pagos en medias monedas y XP en unidades de 1/120 para evitar redondeos diarios. */
   var SHOP_ITEMS = {
-    study: { name:"🪨 Piedra del Estudio", cost:0, minLvl:1, desc:"Pausa el sistema 30 minutos para estudiar un tema específico. Al terminar entrega una captura para registrarlo como tarea; rechazar la entrega cuesta 5 monedas." },
+    study: { name:"🪨 Piedra del Estudio", cost:0, minLvl:1, desc:"Habilita una excepción única de 30 minutos solo para ver o estudiar un tema específico, sin apagar el sistema (no habilita scroll ni redes). El contador corre sin pausa ni cierre anticipado y puedes seguir usando tus tareas si terminas antes. Al concluir, entrega una captura para registrarlo como tarea; rechazarla cuesta 5 monedas." },
     reroll: { name:"🎟️ Ticket de Re-giro", cost:3, minLvl:3, desc:"Vuelve a girar la ruleta antes de iniciar la tarea." },
     booster: { name:"⚡ Duplicador de monedas ×2", cost:5, minLvl:3, desc:"Duplica las monedas de trabajo acreditadas durante 30 minutos. No cambia el tiempo de las tareas ni duplica los packs de bienvenida." },
     scroll: { name:"📱 Pase de scroll", cost:6, minLvl:1, desc:"Guárdalo y úsalo cuando quieras 10 minutos de tiempo libre en una aplicación." },
@@ -3241,25 +3301,30 @@ function defaultState(){
     if(kind==='study'&&(!state.tracking.sessionEndsAt||state.tracking.sessionEndsAt-nowMs()<=STUDY_SECONDS*1000)){showToast('Necesitas más de 30 minutos restantes en tu sesión para estudiar y volver al sistema. No se gastó la piedra.');return false;}
     var duration=kind==='study'?STUDY_SECONDS:600;
     if(isNativeAndroid()&&!nativeApplying){nativeInputForm(SHOP_ITEMS[kind].name,kind==='study'?'study':'item',function(value,answer){beginNativeRequest({kind:'item',item:kind,answer:answer},duration,SHOP_ITEMS[kind].name);});return false;}
-    var questions={study:"¿Qué tema específico vas a estudiar durante 30 minutos?",scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
+    var questions={study:"¿Qué video o tema específico vas a estudiar durante 30 minutos? (Excepción única; el sistema sigue activo)",scroll:"¿En qué aplicación vas a usar tu pase?",game:"¿Qué juego vas a jugar?",social:"¿Qué interacción social vas a tener?"};
     var answer=nativeApplying?confirmedAnswer:prompt(questions[kind]);if(answer===null)return false;
     answer=String(answer).trim().slice(0,120);if(!answer){showToast("Especifica tu actividad para activar el pase.");return false;}
     if(beginNativeRequest({kind:"item",item:kind,answer:answer},duration,SHOP_ITEMS[kind].name))return false;
     flushTime();
     var tr=state.tracking,c=coinState(),at=nowMs();
-    tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;tr.startTime=null;
-    r.inv[kind]--;c.breakUntil=at+duration*1000;c.breakLabel=SHOP_ITEMS[kind].name+": "+answer;
+    tr.status="thinking";tr.taskId=null;tr.subtaskId=null;tr.taskDs=null;tr.targetLimit=null;
     if(kind==='study'){
+      tr.startTime=at;
+      r.inv[kind]--;
       studyList().push({id:uid(),topic:answer,startedAt:at,endsAt:at+duration*1000,status:'active',penalty:STUDY_PENALTY});
+    }else{
+      tr.startTime=null;
+      r.inv[kind]--;c.breakUntil=at+duration*1000;c.breakLabel=SHOP_ITEMS[kind].name+": "+answer;
     }
     recordCoinTransaction(c,0,"item-use",{label:"Usaste "+SHOP_ITEMS[kind].name+" · "+answer,item:kind});
-    persist();renderActiveTab();updateCoinBar();showToast(kind==='study'?"🪨 Estudio activado: 30 minutos. Al terminar, entrega la captura.":"🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");maybeOpenNativeTimer("break");return true;
+    persist();renderActiveTab();updateCoinBar();showToast(kind==='study'?"🪨 Excepción única de estudio (30 min): solo «"+answer+"». El sistema sigue activo; al terminar, entrega la captura.":"🪙 Pase activado: 10 minutos libres. No se cobraron más monedas.");maybeOpenNativeTimer(kind==='study'?"study":"break");return true;
   }
 
   /* ===================== Piedra del Estudio ===================== */
   var STUDY_SECONDS=1800,STUDY_PENALTY=5,studyBusy=false,studyModalId=null,studyDismissed={};
   function studyList(){if(!state.studySessions)state.studySessions=[];return state.studySessions;}
   function pendingStudy(){return studyList().find(function(s){return s.status==='active'||s.status==='pending';});}
+  function activeStudy(){return studyList().find(function(s){return s.status==='active'&&nowMs()<s.endsAt;});}
   function studyImageValid(image){return typeof image==='string'&&/^data:image\/(png|jpeg|webp);base64,[a-zA-Z0-9+/=\s]+$/.test(image)&&image.length<12*1024*1024;}
   function collectStudyPenalty(root){
     var c=root.coins;if(!c)return false;var changed=false;
@@ -3281,9 +3346,9 @@ function defaultState(){
   }
   function settleStudies(){
     if(emergencyActive())return;
-    if(!state||!dataReady||window.isImportingBackup||studyBusy)return;var changed=false;
+    if(!state||!dataReady||window.isImportingBackup||studyBusy)return;var changed=false,finished=[];
     studyList().forEach(function(s){
-      if(s.status==='active'&&nowMs()>=s.endsAt){s.status='pending';changed=true;}
+      if(s.status==='active'&&nowMs()>=s.endsAt){s.status='pending';changed=true;finished.push(s);}
       if(s.status==='submitted'&&s.rewardPending){
         var c=coinState(),receipt=(c.completionRewards||{})['task:'+s.taskId];
         if(!completionTask(s.taskId)||(receipt&&receipt.paid.main&&(c.credited||{})[s.taskDay+'_'+s.taskId]>=STUDY_SECONDS)){s.rewardPending=false;changed=true;}
@@ -3291,13 +3356,28 @@ function defaultState(){
       }
     });
     if(collectStudyPenalty(state))changed=true;
-    if(changed){persist();updateCoinBar();}
+    if(changed){
+      finished.forEach(function(s){fireDeadlineAlarm('study:'+s.id,'Terminó tu Piedra del Estudio: '+s.topic);});
+      persist();updateCoinBar();
+      if(finished.length)safeRerenderActiveTab();
+    }
     maybePromptStudy();
   }
   function renderStudyPanel(){
     var s=pendingStudy(),debt=studyList().reduce(function(n,x){return n+(x.penaltyRemaining||0);},0);
     if(!s&&!debt)return '';
-    return '<section class="block study-panel"><div class="block-title">🪨 Piedra del Estudio</div>'+(s?'<p>'+escapeHtml(s.topic)+'</p><p>'+(s.status==='active'?'30 minutos de estudio en curso.':'Terminó el estudio. El sistema continúa; falta tu captura.')+'</p>'+(s.status==='pending'?'<button class="primary" data-action="study-proof" data-id="'+s.id+'">Entregar captura</button>':''):'')+(debt?'<p>Pendiente de pagar: <b>'+coinAmountLabel(debt)+' 🪙</b>. Se descontará del saldo disponible, hasta completar 5 por sesión sin captura.</p>':'')+'</section>';
+    var isActive=!!(s&&s.status==='active');
+    var body='';
+    if(isActive){
+      body='<div class="study-panel-head"><span class="study-panel-badge">🪨 Excepción única · Sistema activo</span><span class="study-live-timer" data-live-study-countdown>'+fmtMS((s.endsAt-nowMs())/1000)+'</span></div>'+
+        '<p class="study-panel-permission">Permiso únicamente para ver/estudiar: <strong>'+escapeHtml(s.topic)+'</strong></p>'+
+        '<p class="study-panel-rule">Solo cubre este estudio pasivo — no habilita scroll, TikTok ni ocio. El sistema sigue funcionando: si terminas antes puedes seguir usando tus tareas con normalidad, mientras el tiempo de la piedra sigue corriendo sin pausa ni cierre anticipado hasta habilitar la captura.</p>';
+    }else if(s){
+      body='<div class="block-title">🪨 Piedra del Estudio</div><p>'+escapeHtml(s.topic)+'</p><p>Terminó el estudio. El sistema continúa; falta tu captura.</p><button class="primary" data-action="study-proof" data-id="'+s.id+'">Entregar captura</button>';
+    }else{
+      body='<div class="block-title">🪨 Piedra del Estudio</div>';
+    }
+    return '<section class="block study-panel'+(isActive?' study-panel-active':'')+'">'+body+(debt?'<p>Pendiente de pagar: <b>'+coinAmountLabel(debt)+' 🪙</b>. Se descontará del saldo disponible, hasta completar 5 por sesión sin captura.</p>':'')+'</section>';
   }
   function closeStudyProof(){if(studyBusy)return;var box=document.getElementById('studyProofModal');if(box)box.remove();if(studyModalId)studyDismissed[studyModalId]=true;studyModalId=null;}
   function maybePromptStudy(){
@@ -3335,7 +3415,13 @@ function defaultState(){
     try{
       await pendingLocalWrites;await pendingEvidenceWrites;await initDB();if(localSaveFailed)throw new Error('Resuelve el error de guardado antes de entregar el estudio.');
       var expected=await storageGet(STORAGE_KEY),saved=expected?JSON.parse(expected):null,next=JSON.parse(JSON.stringify(state)),s=(next.studySessions||[]).find(function(x){return x.id===id;});
-      if(!saved||JSON.stringify(saved)!==JSON.stringify(state)||!s||s.status!=='pending')throw new Error('La bitácora cambió. Recarga antes de entregar.');
+      var savedStudy=saved&&(saved.studySessions||[]).find(function(x){return x.id===id;});
+      var savedCoins=(saved&&saved.coins)||{},curCoins=state.coins||{};
+      if(!saved||!savedStudy||savedStudy.status!=='pending'||!s||s.status!=='pending'||
+         (savedCoins.balance||0)!==(curCoins.balance||0)||
+         JSON.stringify(savedCoins.ledger||[])!==JSON.stringify(curCoins.ledger||[])||
+         JSON.stringify(saved.studySessions||[])!==JSON.stringify(state.studySessions||[]))
+        throw new Error('La bitácora cambió. Recarga antes de entregar.');
       var evidenceKey=null,evidenceRaw=null;
       if(decline){s.status='declined';s.penaltyRemaining=STUDY_PENALTY;s.resolvedAt=nowMs();collectStudyPenalty(next);}
       else{
@@ -3583,6 +3669,7 @@ function defaultState(){
     var c = coinState(), now = nowMs();
     var on = state.tracking && state.tracking.status !== "inactive";
     var inBreak = breakActive();
+    var activeSt = activeStudy();
     var inCool = !inBreak && c.cooldownUntil && now < c.cooldownUntil;
     cntEl.textContent = c.balance || 0;
     var stEl = document.getElementById("coinStatus");
@@ -3592,6 +3679,7 @@ function defaultState(){
     if(emergencyActive())txt="⏻ Apagado de emergencia";
     else if(nativeWaiting())txt='⏳ Esperando confirmación de la alarma';
     else if (inBreak) txt = "🟢 " + (c.breakLabel ? c.breakLabel + " · " : "Libre · ") + fmtMS((c.breakUntil - now) / 1000);
+    else if (activeSt) txt = "🪨 Solo estudio: " + (activeSt.topic.length > 28 ? activeSt.topic.slice(0, 27) + "…" : activeSt.topic) + " · " + fmtMS((activeSt.endsAt - now) / 1000);
     else if (inCool) txt = "⏳ Siguiente en " + fmtMS((c.cooldownUntil - now) / 1000);
     else txt = "Próxima: " + Math.max(1, Math.ceil((COIN_TASK_SEC - (c.progressSec || 0)) / 60)) + " min con evidencia";
     if (stEl) stEl.textContent = txt;
@@ -4272,6 +4360,10 @@ function defaultState(){
       if (cdEl) cdEl.textContent = formatCountdown(state.tracking.sessionEndsAt - nowMs());
     }
 
+    var activeSt = activeStudy();
+    var studyClock = document.querySelector("[data-live-study-countdown]");
+    if (studyClock && activeSt) studyClock.textContent = fmtMS((activeSt.endsAt - nowMs()) / 1000);
+
     if (breakActive()){
       thinkingAlertFired=false;
       var freeClock=document.querySelector("[data-live-break-countdown]");
@@ -4883,7 +4975,7 @@ function defaultState(){
       duration=document.createElement('input');duration.id='nativeDuration';duration.name='duration';duration.type='number';duration.inputMode='decimal';duration.step='any';duration.min='0';duration.max=mode==='session'?'24':'1440';duration.required=mode!=='task';duration.placeholder=mode==='task'?'Vacío: sin límite':'';duration.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(duration);
     }
     if(mode==='item'||mode==='custom'||mode==='study'){
-      var label=document.createElement('label');label.textContent=mode==='study'?'Tema específico de estudio · 30 minutos':mode==='item'?'Actividad':'Nombre';label.htmlFor='nativeLabel';form.appendChild(label);
+      var label=document.createElement('label');label.textContent=mode==='study'?'Video o tema específico de estudio · 30 min (sistema activo)':mode==='item'?'Actividad':'Nombre';label.htmlFor='nativeLabel';form.appendChild(label);
       name=document.createElement('input');name.id='nativeLabel';name.name='label';name.type='text';name.maxLength=120;name.required=true;name.value=mode==='custom'?'Temporizador':'';name.style.cssText='width:100%;margin:8px 0 14px';form.appendChild(name);
     }
     var submit=document.createElement('button');submit.type='submit';submit.className='primary';submit.textContent='Confirmar y activar';form.appendChild(submit);
@@ -4901,6 +4993,7 @@ function defaultState(){
   function nativeTaskSource(tr){return tr.followKey?'follow:'+(tr.taskDs||todayStr())+':'+tr.followKey+':end':'task:'+(tr.taskDs||todayStr())+':'+tr.taskId+':'+(tr.subtaskId||'');}
   function nativeActionSource(action,nonce){
     if(action.kind==='resume')return action.sourceKey;
+    if(action.kind==='item'&&action.item==='study')return 'study';
     if(action.kind==='coin'||action.kind==='item')return 'break';
     if(action.kind==='session')return 'session';
     if(action.kind==='task')return 'task:'+action.ds+':'+action.id+':'+(action.subId||'');
@@ -5110,6 +5203,8 @@ function defaultState(){
     var list=[],now=nowMs(),c=state.coins||{},tr=state.tracking||{};
     function add(key,label,at,force){var source=key==='running-task'?nativeTaskSource(tr):key;if(nativeTimerData.cancelled&&nativeTimerData.cancelled[source+'|'+Math.round(at)])return;if(nativeOwnsDeadline(key,at,tr))return;if(!Number.isFinite(at)||at<=now||at-now>SHORT_ALARM_MS||(!force&&calendarHasAlarm(key,at)))return;list.push({key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))});}
     add('break','Fin de tu tiempo libre',c.breakUntil,true);
+    var stStudy=activeStudy();
+    if(stStudy)add('study','Fin de tu Piedra del Estudio',stStudy.endsAt,true);
     if(tr.status!=='inactive')add('session','Fin de tu sesión',tr.sessionEndsAt);
     if(tr.status==='task'&&tr.startTime&&tr.targetLimit&&!breakActive()){
       var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
