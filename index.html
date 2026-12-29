@@ -1765,17 +1765,30 @@
   .loan-quote{padding:12px 0;line-height:1.7;color:var(--brass-300);}
   .loan-breakdown{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin:14px 0;}
   .loan-breakdown dd{margin:0;font-family:var(--font-mono);color:var(--brass-300);}
-  .follow-entry{padding:14px;margin-top:12px;border:1px solid var(--ink-700);border-radius:10px;background:var(--ink-850);overflow-wrap:anywhere;}
-  .follow-entry small{display:block;color:var(--text-muted);}
-  .follow-entry form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;}
-  .follow-entry label{flex:1;min-width:115px;font-size:12px;}
-  .follow-picker{margin:14px 0;}.follow-picker label{display:block;margin:10px 0;font-size:13px;overflow-wrap:anywhere;}
-  #followPlanModal label{display:block;margin:14px 0;font-size:13px;}
+  .strict-alarm-banner{position:sticky;top:0;z-index:260;margin:0 auto 8px;padding:12px 14px;max-width:760px;background:linear-gradient(135deg,#3b1111,#250b0b);border:1px solid #d94c4c;border-radius:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;box-shadow:0 6px 20px rgba(0,0,0,.45);box-sizing:border-box;}
+  .strict-alarm-banner[hidden]{display:none}
+  .strict-alarm-text{flex:1;min-width:180px;display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:#ffe6e6;overflow-wrap:anywhere}
+  .strict-alarm-text strong{color:#ff8a8a;font-size:13.5px}
+  .strict-alarm-cta{background:#d94c4c;color:#fff;border:none;border-radius:8px;padding:10px 14px;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap}
+  .ai-control-panel{margin:12px 0;padding:12px 14px;border:1px solid var(--ink-700);border-radius:12px;background:var(--ink-850);box-sizing:border-box;max-width:100%}
+  .ai-control-summary{cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-weight:600;font-size:14px;color:var(--brass-300)}
+  .ai-control-pill{font-size:11px;padding:3px 8px;border-radius:999px;border:1px solid var(--ink-600);background:var(--ink-900);color:var(--text-muted);font-weight:500}
+  .ai-control-section{margin-top:12px;display:flex;flex-direction:column;gap:6px}
+  .ai-control-section label{font-size:12.5px;font-weight:600;color:var(--text-light)}
+  .ai-control-textarea{width:100%;max-width:100%;box-sizing:border-box;min-height:104px;padding:10px;border-radius:8px;border:1px solid var(--ink-700);background:var(--ink-900);color:var(--text-light);font-family:var(--font-mono);font-size:12px;line-height:1.45;resize:vertical}
+  .ai-control-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+  .ai-control-actions button{font-size:12.5px;padding:8px 12px}
+  .ai-control-feedback{margin-top:6px;font-size:12.5px;line-height:1.45;color:var(--text-light);overflow-wrap:anywhere}
+  .ai-control-feedback:empty{display:none}
+  .ai-control-feedback.is-error{padding:8px 10px;border-radius:8px;border:1px solid #d94c4c;background:rgba(217,76,76,.12);color:#ffb4b4}
+  .ai-control-feedback.is-preview{padding:10px 12px;border-radius:8px;border:1px solid var(--brass-600);background:var(--ink-900)}
+  .ai-control-feedback.is-preview ul{margin:6px 0 0 18px;padding:0}
+  .ai-strict-list{margin-top:12px;padding:10px 12px;border-radius:8px;border:1px solid var(--brass-600);background:var(--ink-900);display:flex;flex-direction:column;gap:8px}
 .calendar-alarm-bar{margin:8px auto;padding:10px 14px;max-width:760px;border:1px solid var(--ink-700);border-radius:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);background:var(--ink-850)}
 .calendar-alarm-bar.is-connected{padding:6px 12px;font-size:11px;background:transparent;border-color:rgba(128,128,128,.22)}
 .calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
 .native-timer-panel{margin:10px auto;padding:14px;max-width:760px;border:1px solid var(--brass-600);border-radius:10px;background:var(--ink-850);font-size:12px}.native-timer-panel[hidden]{display:none}.native-timer-panel p{margin:8px 0;line-height:1.5}.native-timer-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.native-timer-row span{flex:1;min-width:160px}.native-timer-row a{font-size:12px;text-decoration:none;padding:8px}.native-timer-row button{font-size:12px}
-.alarm-settings summary,.follow-rules summary{cursor:pointer;color:var(--text-muted);font-size:12px}.alarm-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alarm-controls .btn-secondary{font-size:12px;padding:8px;text-decoration:none}.follow-rules{margin:8px 0}
+.alarm-settings summary{cursor:pointer;color:var(--text-muted);font-size:12px}.alarm-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alarm-controls .btn-secondary{font-size:12px;padding:8px;text-decoration:none}
 </style>
 </head>
 <body>
@@ -1788,6 +1801,7 @@
   <button type="button" class="cb-btn gift-btn fin-access-btn" id="finanzasBtn" data-action="open-finanzas" aria-label="Finanzas y lectura bancaria" title="Finanzas y lectura bancaria" aria-pressed="false">💳<span id="finanzasDot" aria-hidden="true"></span></button>
   <button type="button" class="cb-btn" id="coinBtn" data-action="use-coin" disabled>Usar (3 min)</button>
 </div>
+<div id="strictAlarmBanner" class="strict-alarm-banner" hidden role="alertdialog" aria-live="assertive"></div>
 
 <header class="masthead">
   <h1>Bitácora</h1>
@@ -1933,7 +1947,6 @@
   </div>
 </div>
 
-<div id="followPlanModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="followPlanTitle"><div class="modal-box"><h3 id="followPlanTitle">¿A qué hora vas a hacer esta tarea?</h3><p id="followPlanName"></p><form data-action="follow-modal-save"><label>Hora propuesta (puedes cambiarla)<input class="archive-search" id="followPlanTime" name="time" type="time" required /></label><label>Duración en minutos (vacía = sin límite)<input class="archive-search" id="followPlanDuration" name="duration" type="number" min="1" max="1440" step="1" placeholder="Sin límite" /></label><div class="archive-actions" style="margin-top:16px"><button type="button" class="primary" id="followPlanConfirm" data-action="follow-confirm" hidden>Sí, mantengo esa hora</button><button class="btn-secondary" type="submit">Aceptar / cambiar hora</button><button class="btn-secondary" type="button" data-action="follow-later">Decidir después</button></div></form><p class="archive-help">Si no fijas hora, te lo volveremos a pedir al regresar o en unos minutos.</p></div></div>
 <nav class="bottom-nav">
   <div class="bottom-nav-inner">
     <button class="nav-btn active" data-tab="hoy" aria-label="Hoy">
@@ -2546,7 +2559,9 @@ function defaultState(){
       timeLog: {},
       tracking: { status: "inactive", taskId: null, taskDs: null, startTime: null, sessionEndsAt: null, sessionHours: null },
       selectedProjectByDate: {},
-      emergencyFlow: null
+      emergencyFlow: null,
+      strictAlarms: {},
+      strictAlarmResolved: {}
     };
   }
 
@@ -3121,7 +3136,6 @@ function defaultState(){
       ensureCoinLedger(snapshot.coins);
       snapshot.coins.balance=Math.round(((snapshot.coins.balance||0)+pack.coins)*100)/100;
       recordCoinTransaction(snapshot.coins,pack.coins,"welcome",{label:"Pack de bienvenida · día "+day});
-      collectFollowPenalties(snapshot.coins);
       Object.keys(pack.items).forEach(function(k){snapshot.rpg.inv[k]=(snapshot.rpg.inv[k]||0)+pack.items[k];});
       snapshot.rpg.starter.claims.push({day:day,claimedOn:welcomeDay()});
       await commitWelcomeGrant(state.rpg.starter.claims,expected,snapshot);
@@ -3206,7 +3220,6 @@ function defaultState(){
         var debt=Object.assign({id:uid(),borrowedAt:nowMs()},quote);
         book.active=debt;wallet.balance=Math.round(((wallet.balance||0)+quote.principal)*100)/100;
         recordCoinTransaction(wallet,quote.principal,"loan-credit",{label:"Préstamo recibido · "+quote.principal+" + "+quote.interest+" de interés al pagar",loanId:debt.id});
-        collectFollowPenalties(wallet);
       }else{
         if(!book.active||book.active.id!==id||!canRepayLoan(wallet))throw new Error("Tu saldo o préstamo cambió. Revisa los datos antes de pagar.");
         var paid=Object.assign({},book.active,{paidAt:Math.max(nowMs(),book.active.borrowedAt)});
@@ -3564,7 +3577,6 @@ function defaultState(){
     c.balance=Math.round(((c.balance||0)+actual)*100)/100;
     var task=info.taskId&&completionTask(info.taskId);
     recordCoinTransaction(c,actual,kind,Object.assign({label:(why||"Monedas recibidas")+(task&&kind!=="completion"?" · "+task.item.text:""),baseAmount:n,multiplier:mult},info));
-    collectFollowPenalties(c);
     if(!silent)showToast("🪙 +"+actual+" moneda"+(actual===1?"":"s")+(mult>1?" · ×2":"")+(why?" · "+why:""));
     updateCoinBar();return actual;
   }
@@ -3852,7 +3864,7 @@ function defaultState(){
   function emergencyResetTracking(){
     var tr=state.tracking;
     Object.assign(tr,{status:"inactive",taskId:null,subtaskId:null,taskDs:null,startTime:null,targetLimit:null,sessionEndsAt:null,sessionHours:null,driving:false,physical:false,cognitive:false,until:{}});
-    delete tr.followKey;delete tr.unlockPin;delete tr.nativeWaiting;delete state.nativePendingNonce;
+    delete tr.unlockPin;delete tr.nativeWaiting;delete state.nativePendingNonce;
     var c=coinState();c.breakUntil=0;c.breakLabel="";
     thinkingAlertFired=false;stopTrainSound();
   }
@@ -3890,7 +3902,7 @@ function defaultState(){
       tr.startTime=now;
       tr.targetLimit=EMERGENCY_COLD_SHOWER_SEC;
       tr.driving=false;tr.physical=false;tr.cognitive=false;
-      delete tr.followKey;
+      
     }
     state.emergencyFlow={
       taskId:coldId,
@@ -4059,7 +4071,7 @@ function defaultState(){
     });
     discardEmergencyNativeRequest();
     emergencyResetTracking();
-    closeFollowPrompt();closeStudyProof();
+    stopStrictAlarmSound();renderStrictAlarmBanner();closeStudyProof();
     rouletteSpinning=false;closeRoulette();
     var saving=persist();
     render();updateCoinBar();updateNativeTimers();
@@ -4291,6 +4303,7 @@ function defaultState(){
     }
 
     var targetSecs = nativeApplying?nativeApplying.target:existingLimit;
+    var strictCancelIds = getArmedStrictAlarmIds(ds, id);
 
     /* PREGUNTAMOS SI: no hay límite previo, O el tiempo actual ya superó el límite (quiere un nuevo tiempo tras desmarcar) */
     if (!nativeApplying&&(!existingLimit || elapsed >= existingLimit)) {
@@ -4298,14 +4311,14 @@ function defaultState(){
         /* Modo ruleta: tiempo base fijo, sin preguntar (se suma a lo ya trabajado) */
         targetSecs = Math.round(elapsed) + presetSecs;
       } else {
-        if(isNativeAndroid()){nativeInputForm('Tiempo de la tarea','task',function(minutes){var seconds=minutes>0?Math.max(1,Math.round(minutes*60)):0;beginNativeRequest({kind:'task',ds:ds,id:id,subId:subId||null,target:seconds?elapsed+seconds:null},seconds,'Tarea de enfoque');});return;}
+        if(isNativeAndroid()){nativeInputForm('Tiempo de la tarea','task',function(minutes){var seconds=minutes>0?Math.max(1,Math.round(minutes*60)):0;beginNativeRequest({kind:'task',ds:ds,id:id,subId:subId||null,target:seconds?elapsed+seconds:null},seconds,'Tarea de enfoque',strictCancelIds);});return;}
         var est = prompt("⏱ ¿Cuántos minutos estimas para esta " + (subId ? "subtarea" : "tarea") + "?\n\n(Deja en blanco o pon 0 para continuar con cronómetro infinito):");
         if (est === null) return; 
         var mins = parseFloat(est.replace(",", "."));
         targetSecs = (mins > 0 && !isNaN(mins)) ? Math.round(elapsed + mins * 60) : null;
       }
       
-      if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque"))return;
+      if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque",strictCancelIds))return;
       if (targetSecs) {
         if (!state.timeLog[ds]) state.timeLog[ds] = { thinking: 0, tasks: {}, subtasks: {} };
         var l = state.timeLog[ds];
@@ -4323,7 +4336,7 @@ function defaultState(){
       }
     }
 
-    if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque"))return;
+    if(beginNativeRequest({kind:"task",ds:ds,id:id,subId:subId||null,target:targetSecs},targetSecs?Math.max(1,targetSecs-elapsed):0,"Tarea de enfoque",strictCancelIds))return;
     if(nativeApplying){
       if(!state.timeLog[ds])state.timeLog[ds]={thinking:0,tasks:{},subtasks:{}};
       var limits=state.timeLog[ds][subId?'subtaskLimits':'taskLimits']||(state.timeLog[ds][subId?'subtaskLimits':'taskLimits']={});
@@ -4336,23 +4349,21 @@ function defaultState(){
 
     flushTime();
     state.tracking.status    = "task";
-    delete state.tracking.followKey;
     state.tracking.taskId    = id;
     applyTaskDifficultyOnStart(id);
     state.tracking.subtaskId = subId || null;
     state.tracking.taskDs    = ds;
     state.tracking.startTime = nowMs();
     state.tracking.targetLimit = targetSecs;
-    noteFollowManualStart(ds,id,subId);
+    var resolvedStrictIds = resolveStrictAlarm(ds, id, true);
+    if (resolvedStrictIds.length && nativeCanNavigate() && !nativeApplying){
+      launchNativeTimer(activationUri({ nonce: resolvedStrictIds[0], seconds: 0, label: "Alarma estricta" }, "cancel"));
+    }
     persist();
     renderActiveTab();
     maybeOpenNativeTimer("running-task");
   }
 
-  function noteFollowManualStart(ds,id,subId){
-    if(!state.follow||!state.follow.enabled||ds!==followToday())return;
-    var day=syncFollowDay();Object.values(day.entries).forEach(function(e){if(e.selected&&e.taskId===id&&(!e.subId||e.subId===subId)&&e.startedAt===null){e.startedAt=nowMs();e.autoStartedAt=nowMs();e.confirmationPending=false;if(followPromptKey===e.key)closeFollowPrompt();}});
-  }
   function pauseTask(){
     if(emergencyActive())return;
     if (breakActive()) return;
@@ -4392,10 +4403,10 @@ function defaultState(){
     settleStudies();
     if(nativeWaiting()&&!nativeApplying){reconcileNativeAcrossTabs();updateNativeTimers();return;}
     if(resumeUnconfirmedNativeTimer(nativeTimerDesired()))return;
-    settleFollowDays();
+    syncRecurringStrictAlarms();
+    checkStrictAlarms();
     checkDeadlineAlarms();
     tickCoins();
-    followTick();
     expireDifficulty();
     var today = todayStr();      /* hora del dispositivo: tareas, calendario, etc. */
     var now = new Date();
@@ -4463,10 +4474,11 @@ function defaultState(){
     var currentTotalMin = now.getHours() * 60 + now.getMinutes();
     var tasksToday = getTasksForDate(today);
 
-    if (state.tracking && state.tracking.status !== "inactive" && !breakActive() && !(state.follow&&state.follow.enabled)) {
+    if (state.tracking && state.tracking.status !== "inactive" && !breakActive()) {
       for (var i = 0; i < tasksToday.length; i++) {
         var t = tasksToday[i];
         if (getStatus(today, t.id) === "done") continue;
+        if (isStrictAlarmActive(today, t.id)) continue;
 
         var rTime = getReminder(today, t.id);
         if (!rTime) continue;
@@ -4559,7 +4571,7 @@ function defaultState(){
     }
   }
 
-  window.addEventListener("pageshow",function(){if(dataReady){followPromptDue=true;followTick();}});
+  window.addEventListener("pageshow",function(){if(dataReady){syncRecurringStrictAlarms();checkStrictAlarms();}});
   setInterval(updateLiveTimers, 1000);
 
   /* ===================== Pausas por día ===================== */
@@ -4713,7 +4725,7 @@ function defaultState(){
   }
 
   function markDone(ds, id){
-    settleFollowDays();
+    resolveStrictAlarm(ds, id);
     var isProjTask = false;
     state.projects.forEach(function(p){
        var t = p.tasks && p.tasks.find(function(x){ return x.id === id; });
@@ -5102,7 +5114,7 @@ function defaultState(){
   /* ===================== Inicio confirmado por Android ===================== */
   var nativeActivationNow=null,nativeApplying=null,nativeCommitBusy=false,nativeDispatching=false;
   var NATIVE_PENDING_KEY='bitacora_native_pending_v2';
-  var nativeRequest=(function(){try{var p=JSON.parse(localStorage.getItem(NATIVE_PENDING_KEY)||'null');if(p&&/^[a-f0-9]{32}$/.test(p.nonce)&&Number.isInteger(p.seconds)&&p.seconds>=0&&p.seconds<=86400&&p.action&&['coin','item','task','follow','session','custom','test','resume'].indexOf(p.action.kind)>=0)return p;}catch(e){}return null;})();
+  var nativeRequest=(function(){try{var p=JSON.parse(localStorage.getItem(NATIVE_PENDING_KEY)||'null');if(p&&/^[a-f0-9]{32}$/.test(p.nonce)&&Number.isInteger(p.seconds)&&p.seconds>=0&&p.seconds<=86400&&p.action&&['coin','item','task','session','custom','test','resume'].indexOf(p.action.kind)>=0)return p;}catch(e){}return null;})();
   function nativeInputForm(title,mode,onConfirm){
     var existing=document.getElementById('nativeSetupModal');if(existing)existing.remove();
     var previous=document.activeElement,overlay=document.createElement('div');overlay.id='nativeSetupModal';overlay.className='modal-overlay open';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-labelledby','nativeSetupTitle');
@@ -5128,14 +5140,13 @@ function defaultState(){
     };
     overlay.appendChild(form);document.body.appendChild(overlay);document.addEventListener('keydown',keyboard,true);(duration||name).focus();
   }
-  function nativeTaskSource(tr){return tr.followKey?'follow:'+(tr.taskDs||todayStr())+':'+tr.followKey+':end':'task:'+(tr.taskDs||todayStr())+':'+tr.taskId+':'+(tr.subtaskId||'');}
+  function nativeTaskSource(tr){return 'task:'+(tr.taskDs||todayStr())+':'+tr.taskId+':'+(tr.subtaskId||'');}
   function nativeActionSource(action,nonce){
     if(action.kind==='resume')return action.sourceKey;
     if(action.kind==='item'&&action.item==='study')return 'study';
     if(action.kind==='coin'||action.kind==='item')return 'break';
     if(action.kind==='session')return 'session';
     if(action.kind==='task')return 'task:'+action.ds+':'+action.id+':'+(action.subId||'');
-    if(action.kind==='follow')return 'follow:'+action.ds+':'+action.key+':end';
     return action.kind+':'+nonce;
   }
   function nativeOwnsDeadline(key,at,tr){
@@ -5168,7 +5179,20 @@ function defaultState(){
   function saveNativeRequest(){if(nativeRequest)localStorage.setItem(NATIVE_PENDING_KEY,JSON.stringify(nativeRequest));else localStorage.removeItem(NATIVE_PENDING_KEY);}
   function activationUri(p,op){
     var fallback=new URL(location.href);fallback.hash='timer-help';
-    return 'intent://timer?id='+p.nonce+'&seconds='+p.seconds+'&label='+encodeURIComponent(p.label)+'&op='+(op||'start')+'#Intent;scheme=bitacora-alarm;package=com.lienzosbolivia.bitacoraalarms;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+    var uri='intent://timer?id='+p.nonce+'&seconds='+p.seconds+'&label='+encodeURIComponent(p.label)+'&op='+(op||'start');
+    if(p.strict)uri+='&strict=1';
+    if(Array.isArray(p.cancelIds)&&p.cancelIds.length)uri+='&cancel='+encodeURIComponent(p.cancelIds.join(','));
+    return uri+'#Intent;scheme=bitacora-alarm;package=com.lienzosbolivia.bitacoraalarms;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+  }
+  function batchActivationUri(items){
+    if(!Array.isArray(items)||!items.length)return null;
+    try{
+      var bytes=new TextEncoder().encode(JSON.stringify(items));
+      var bin='';for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      var encoded=btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+      var fallback=new URL(location.href);fallback.hash='timer-help';
+      return 'intent://timer?op=batch&items='+encoded+'#Intent;scheme=bitacora-alarm;package=com.lienzosbolivia.bitacoraalarms;S.browser_fallback_url='+encodeURIComponent(fallback.href)+';end';
+    }catch(e){return null;}
   }
   function nativeCanNavigate(){return isNativeAndroid()&&navigator.userActivation&&navigator.userActivation.isActive&&!document.hidden;}
   function dispatchNativeRequest(){
@@ -5177,7 +5201,7 @@ function defaultState(){
     nativeDispatching=true;var p=nativeRequest;p.dispatchedAt=Date.now();saveNativeRequest();
     launchNativeTimer(activationUri(p));setTimeout(function(){nativeDispatching=false;},2000);return true;
   }
-  function beginNativeRequest(action,seconds,label){
+  function beginNativeRequest(action,seconds,label,cancelIds){
     if(emergencyActive())return true;
     if(nativeApplying||!isNativeAndroid())return false;
     if(nativeBlocked())return true;
@@ -5190,7 +5214,9 @@ function defaultState(){
       var dates=[before.taskDs,before.startTime?dateToStr(new Date(before.startTime)):null,todayStr(),action.ds].filter(function(ds){return /^\d{4}-\d{2}-\d{2}$/.test(ds||'');});
       if(freeze)flushTime();
       var logs={};dates.forEach(function(ds){if(state.timeLog[ds])logs[ds]=JSON.parse(JSON.stringify(state.timeLog[ds]));});
+      var cleanCancel=Array.isArray(cancelIds)?cancelIds.filter(function(x){return typeof x==='string'&&/^[a-z0-9]{5,100}$/.test(x);}):[];
       nativeRequest={nonce:nonce,seconds:seconds,label:String(label).slice(0,120),action:action,freeze:freeze,createdAt:Date.now(),previous:JSON.parse(JSON.stringify(state.tracking)),before:before,checkpoint:logs,ready:true};
+      if(cleanCancel.length)nativeRequest.cancelIds=cleanCancel;
       /* Registro de intención síncrono: permite abrir Android dentro del gesto original. */
       saveNativeRequest();state.nativePendingNonce=nonce;
       if(freeze){state.tracking.nativeWaiting=nonce;state.tracking.startTime=null;}
@@ -5242,9 +5268,6 @@ function defaultState(){
         else if(p.action.kind==='item')useRpgItem(p.action.item,p.action.answer);
         else if(p.action.kind==='task')playTask(p.action.ds,p.action.id,p.action.subId,p.action.target);
         else if(p.action.kind==='session'){startSessionWithTimer(p.action.hours);if(p.action.autoDay)state.tracking.lastAutoStartDs=p.action.autoDay;}
-        else if(p.action.kind==='follow'){
-          var day=state.follow&&state.follow.days[p.action.ds],entry=day&&day.entries[p.action.key];if(entry)startFollowEntry(p.action.ds,entry);
-        }
         state.nativeApplied[nonce]=started;
         if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[nonce]={id:nonce,label:(expired?'Sin sesión · ':'')+p.label,started:started+offset,at:ends?ends+offset:0,kind:p.action.kind,sourceKey:nativeActionSource(p.action,nonce)};
         var keys=Object.keys(state.nativeApplied);if(keys.length>500)keys.slice(0,keys.length-500).forEach(function(k){delete state.nativeApplied[k];});
@@ -5263,10 +5286,33 @@ function defaultState(){
     state=saved;nativeRequest=null;nativeDispatching=false;nativeTimerRows='';localRevision++;render();updateCoinBar();updateNativeTimers();
   }
   window.addEventListener('storage',function(e){if(e.key===NATIVE_PENDING_KEY&&!e.newValue)reconcileNativeAcrossTabs();});
+  function handleNativeBatchAck(encoded){
+    try{
+      var b64=encoded.replace(/-/g,'+').replace(/_/g,'/');while(b64.length%4)b64+='=';
+      var raw=atob(b64),bytes=new Uint8Array(raw.length);
+      for(var i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+      var rows=JSON.parse(new TextDecoder().decode(bytes));
+      if(!Array.isArray(rows)||!rows.length)return;
+      rememberNativeAndroid();
+      var offset=nowMs()-Date.now(),added=0;
+      if(!state.nativeArmed)state.nativeArmed={};
+      rows.forEach(function(row){
+        if(!isRecord(row)||typeof row.id!=='string'||!/^[a-z0-9]{5,100}$/.test(row.id))return;
+        var start=Number(row.started),end=Number(row.ends),sent=nativeTimerData.sent[row.id];
+        if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return;
+        state.nativeArmed[row.id]={id:row.id,label:(sent&&sent.label)||'Alarma estricta',started:start+offset,at:end+offset,kind:row.strict?'strict':'legacy',strict:!!row.strict,sourceKey:(sent&&sent.sourceKey)||'strict:'+row.id};
+        added++;
+      });
+      if(added>0){
+        persist();nativeTimerRows='';renderActiveTab();updateNativeTimers();
+        showToast('🔔 '+added+' alarma(s) estricta(s) activada(s) en Android.');
+      }
+    }catch(e){}
+  }
   function handleNativeReturn(){
     if(!dataReady)return;
-    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled'),finNotif=hash.get('fin-notif');
-    if(id||cancel||finNotif){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled'),batchAck=hash.get('alarm-batch-ack'),finNotif=hash.get('fin-notif');
+    if(id||cancel||batchAck||finNotif){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
     if(finNotif){
       activeTab='finanzas';
       if(window.BitacoraFinanzas&&typeof window.BitacoraFinanzas.receiveAndroidPayload==='function'){
@@ -5277,11 +5323,12 @@ function defaultState(){
       render();
       window.scrollTo(0,0);
     }
+    if(batchAck)handleNativeBatchAck(batchAck);
     if(id&&nativeWaiting())receiveNativeAck(id,Number(hash.get('started')),Number(hash.get('ends')));
     else if(id&&nativeTimerData.sent[id]){
       var start=Number(hash.get('started')),end=Number(hash.get('ends')),sent=nativeTimerData.sent[id];
       if(Number.isFinite(start)&&Number.isFinite(end)&&end>start&&end-start<=86400000&&start<=Date.now()+5000){
-        rememberNativeAndroid();var offset=nowMs()-Date.now();if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[id]={id:id,label:sent.label,started:start+offset,at:end+offset,kind:'legacy',sourceKey:sent.sourceKey||'legacy:'+id};persist();nativeTimerRows='';updateNativeTimers();
+        rememberNativeAndroid();var offset=nowMs()-Date.now();if(!state.nativeArmed)state.nativeArmed={};state.nativeArmed[id]={id:id,label:sent.label,started:start+offset,at:end+offset,kind:sent.strict?'strict':'legacy',strict:!!sent.strict,sourceKey:sent.sourceKey||'legacy:'+id};persist();nativeTimerRows='';updateNativeTimers();
       }
     }
     else if(cancel){if(nativeRequest&&nativeRequest.nonce===cancel)cancelNativeRequest(false);if(state.nativeArmed&&state.nativeArmed[cancel]){if(!nativeTimerData.cancelled)nativeTimerData.cancelled={};nativeTimerData.cancelled[state.nativeArmed[cancel].sourceKey+'|'+Math.round(state.nativeArmed[cancel].at)]=true;saveNativeTimers();delete state.nativeArmed[cancel];}persist();nativeTimerRows='';updateNativeTimers();}
@@ -5313,7 +5360,7 @@ function defaultState(){
       var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
     }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
-    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk';install.download='bitacora-alarmas-2.2.0.apk';install.textContent='⬇ Descargar app Android (v2.2.0)';box.appendChild(install);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.3.0/bitacora-alarmas-2.3.0.apk';install.download='bitacora-alarmas-2.3.0.apk';install.textContent='⬇ Descargar app Android (v2.3.0)';box.appendChild(install);
   }
   function addIndependentTimer(){
     if(emergencyActive()){showToast("Reactiva el sistema para añadir temporizadores.");return;}
@@ -5339,7 +5386,16 @@ function defaultState(){
   function nativeTimerDesired(){
     if(!state||!dataReady||emergencyActive())return [];
     var list=[],now=nowMs(),c=state.coins||{},tr=state.tracking||{};
-    function add(key,label,at,force){var source=key==='running-task'?nativeTaskSource(tr):key;if(nativeTimerData.cancelled&&nativeTimerData.cancelled[source+'|'+Math.round(at)])return;if(nativeOwnsDeadline(key,at,tr))return;if(!Number.isFinite(at)||at<=now||at-now>SHORT_ALARM_MS||(!force&&calendarHasAlarm(key,at)))return;list.push({key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))});}
+    function add(key,label,at,force,opts){
+      var source=key==='running-task'?nativeTaskSource(tr):key;
+      var maxWin=(opts&&opts.windowMs)||SHORT_ALARM_MS;
+      if(nativeTimerData.cancelled&&nativeTimerData.cancelled[source+'|'+Math.round(at)])return;
+      if(nativeOwnsDeadline(key,at,tr))return;
+      if(!Number.isFinite(at)||at<=now||at-now>maxWin||(!force&&calendarHasAlarm(key,at)))return;
+      var item={key:key,label:label,at:at,id:calendarEventId(key+':'+Math.round(at))};
+      if(opts&&opts.strict)item.strict=true;
+      list.push(item);
+    }
     add('break','Fin de tu tiempo libre',c.breakUntil,true);
     var stStudy=activeStudy();
     if(stStudy)add('study','Fin de tu Piedra del Estudio',stStudy.endsAt,true);
@@ -5348,26 +5404,27 @@ function defaultState(){
       var ds=tr.taskDs||todayStr(),tl=state.timeLog[ds]||{},base=tr.subtaskId?((tl.subtasks||{})[tr.subtaskId]||0):((tl.tasks||{})[tr.taskId]||0);
       add('running-task','Fin del tiempo de tu tarea',tr.startTime+(tr.targetLimit-base)*1000);
     }
+    Object.keys(state.strictAlarms||{}).forEach(function(k){
+      var sa=state.strictAlarms[k];
+      if(!sa||!validArchiveDate(sa.ds)||!validTimeHHMM(sa.time))return;
+      if(getStatus(sa.ds,sa.taskId)==='done')return;
+      var at=calendarAt(sa.ds,sa.time);
+      add('strict:'+sa.ds+':'+sa.taskId,'🚨 '+sa.label,at,true,{strict:true,windowMs:STRICT_ALARM_WINDOW_MS});
+    });
     [todayStr(),addDays(todayStr(),1)].forEach(function(ds){getTasksForDate(ds).forEach(function(t){
       if(getStatus(ds,t.id)==='done')return;
-      var follow=state.follow&&state.follow.enabled&&state.follow.days&&state.follow.days[ds];
-      if(follow&&Object.values(follow.entries||{}).some(function(e){return e.selected&&e.taskId===t.id&&e.time;}))return;
+      if(hasStrictAlarm(ds,t.id))return;
       var at=calendarAt(ds,getReminder(ds,t.id));add('reminder:'+ds+':'+t.id,t.text,at);
       var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
       if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
         add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,at+(limit-spent)*1000);
-    });});
-    if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){if(ds<todayStr())return;Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
-      if(!e.selected||!e.time||!followAvailable(ds,e)||followEntryDone(ds,e))return;
-      var key='follow:'+ds+':'+e.key,at=calendarAt(ds,e.time);add(key,e.text,at);
-      if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);
     });});
     if(nativeTimerData.testAt)add('native-test','Prueba de temporizador',nativeTimerData.testAt,true);
     return list.sort(function(a,b){return a.at-b.at;});
   }
   function nativeTimerIntent(entry){
     var seconds=Math.ceil((entry.at-nowMs())/1000);if(!Number.isFinite(seconds)||seconds<1||seconds>86400)return null;
-    return activationUri({nonce:entry.id,seconds:seconds,label:entry.label});
+    return activationUri({nonce:entry.id,seconds:seconds,label:entry.label,strict:!!entry.strict});
   }
   function pruneNativeHistory(){
     if(!state||!dataReady||window.isImportingBackup)return;
@@ -5597,24 +5654,11 @@ function defaultState(){
       getTasksForDate(ds).forEach(function(t){
         if(getStatus(ds,t.id)==='done')return;
         if(ds>=addDays(today,30)&&(t.type==='habit'||t.type==='routine')&&!(state.reminders||{})[reminderKey(ds,t.id)])return;
-        var follow=state.follow&&state.follow.enabled&&state.follow.days&&state.follow.days[ds];
-        var entries=follow&&Object.values(follow.entries||{}),hasFollow=entries&&entries.some(function(e){return e.selected&&e.taskId===t.id&&e.time;});
-        if(!hasFollow){
-          var plannedAt=calendarAt(ds,getReminder(ds,t.id));
-          add('reminder:'+ds+':'+t.id,t.text,plannedAt,[15,0]);
-          var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
-          if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
-            add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,plannedAt+(limit-spent)*1000);
-        }
-      });
-    });
-    if(state.follow&&state.follow.enabled)Object.keys(state.follow.days||{}).forEach(function(ds){
-      if(ds<today)return;
-      Object.values(state.follow.days[ds].entries||{}).forEach(function(e){
-        if(!e.selected||!e.time||e.startedAt||e.autoStartedAt||!followAvailable(ds,e)||followEntryDone(ds,e))return;
-        var at=calendarAt(ds,e.time),key='follow:'+ds+':'+e.key;
-        add(key,e.text,at,[15,0],'Aviso previo a 15 minutos y a la hora fijada. Abre Bitácora para confirmar o cambiar tu compromiso.');
-        if(e.durationMin&&!e.startedAt)add(key+':end','Fin previsto · '+e.text,at+e.durationMin*60000);
+        var plannedAt=calendarAt(ds,getReminder(ds,t.id));
+        add('reminder:'+ds+':'+t.id,t.text,plannedAt,[15,0]);
+        var log=state.timeLog[ds]||{},limit=(log.taskLimits||{})[t.id],spent=(log.tasks||{})[t.id]||0;
+        if(limit>spent&&!(log.autoStarts||{})[t.id]&&!(tr.status==='task'&&tr.taskId===t.id))
+          add('planned-end:'+ds+':'+t.id,'Fin previsto · '+t.text,plannedAt+(limit-spent)*1000);
       });
     });
     return result;
@@ -5960,8 +6004,6 @@ function defaultState(){
     if (evidModal && evidModal.classList.contains("open")) { closeEvidenceModal(); return; }
     var viewModal = document.getElementById("viewEvidenceModal");
     if (viewModal && viewModal.classList.contains("open")) { closeViewEvidenceModal(); return; }
-    var followModal = document.getElementById("followPlanModal");
-    if (followModal && followModal.classList.contains("open")) { closeFollowPrompt(); }
   });
   document.getElementById("evidenceCancelBtn").addEventListener("click", closeEvidenceModal);
   document.getElementById("viewEvidenceCloseBtn").addEventListener("click", closeViewEvidenceModal);
@@ -6098,11 +6140,14 @@ function defaultState(){
 
     var panelHtml = "";
     if (panelOpen){
-      var deniedMsg = '<div class="notif-denied-msg">Los avisos se guardan en Google Calendar. Comprueba su estado en la barra superior.</div>';
+      var strictChecked = hasStrictAlarm(ds, t.id);
+      var rStrictId = "rstrict-" + rkey.replace(/[|]/g,"_");
+      var deniedMsg = '<div class="notif-denied-msg">Los avisos se guardan en Google Calendar. Si activas <b>Alarma estricta</b>, sonará sin detenerse hasta ejecutar la tarea.</div>';
       panelHtml = (
         '<div class="reminder-inline-form">' +
           '<label>⏰ Hora:</label>' +
           '<input type="time" id="rtime-' + rkey.replace(/[|]/g,"_") + '" value="' + escapeHtml(existingReminder || "") + '" />' +
+          '<label class="routine-perday-toggle" for="' + rStrictId + '"><input type="checkbox" id="' + rStrictId + '"' + (strictChecked ? ' checked' : '') + ' /><span>Alarma estricta (no para hasta ejecutar)</span></label>' +
           '<button class="btn-remind-save" data-action="save-reminder" data-date="' + ds + '" data-id="' + t.id + '">Guardar</button>' +
           (existingReminder ? '<button class="btn-remind-clear" data-action="clear-reminder" data-date="' + ds + '" data-id="' + t.id + '">Quitar</button>' : '') +
           (existingReminder ? '<button class="btn-remind-export" data-action="export-ics" data-date="' + ds + '" data-id="' + t.id + '">' + ICON_CALENDAR_SM + 'Agendar en Google Calendar</button>' : '') +
@@ -6688,224 +6733,632 @@ function defaultState(){
   }
 
 
-  function validateFollowState(f){
-    if(!isRecord(f)||f.version!==1||typeof f.enabled!=='boolean'||!isRecord(f.days))throw new Error('Seguimiento inválido.');
-    function stamp(v){return v===null||Number.isFinite(v)&&v>=0;}
-    Object.keys(f.days).forEach(function(ds){
-      var day=f.days[ds];
-      if(!validArchiveDate(ds)||!isRecord(day)||!Number.isFinite(day.createdAt)||day.createdAt<0||!stamp(day.settledAt)||!isRecord(day.entries)||!isRecord(day.penalties))throw new Error('Día de seguimiento inválido.');
-      Object.keys(day.entries).forEach(function(key){
-        var e=day.entries[key];
-        if(!isRecord(e)||typeof e.taskId!=='string'||!/^[a-zA-Z0-9_-]+$/.test(e.taskId)||!(e.subId===null||typeof e.subId==='string'&&/^[a-zA-Z0-9_-]+$/.test(e.subId))||key!==followKey(e.taskId,e.subId)||e.key!==key||typeof e.text!=='string'||typeof e.parentText!=='string'||typeof e.selected!=='boolean'||!(e.time===null||followTimeAt(ds,e.time)!==null)||!(e.durationMin===null||Number.isInteger(e.durationMin)&&e.durationMin>=1&&e.durationMin<=1440)||followTimeAt(ds,e.proposal)===null||!stamp(e.startedAt)||!stamp(e.completedAt)||!isRecord(e.notices)||typeof e.confirmationPending!=='boolean'||(e.autoStartedAt!==undefined&&!stamp(e.autoStartedAt)))throw new Error('Tarea de seguimiento inválida.');
-        Object.keys(e.notices).forEach(function(k){if(['30','15','10','5','3','2','1','due'].indexOf(k)<0||!Number.isFinite(e.notices[k])||e.notices[k]<0)throw new Error('Aviso de seguimiento inválido.');});
-      });
-      Object.keys(day.penalties).forEach(function(id){var p=day.penalties[id];if(!/^[a-zA-Z0-9_-]+$/.test(id)||!isRecord(p)||p.amount!==5||!Number.isFinite(p.charged)||p.charged<0||p.charged>5||!Number.isFinite(p.at)||p.at<0||typeof p.label!=='string')throw new Error('Recibo de penalización inválido.');});
+  /* ===================== Alarmas estrictas (no paran hasta ejecutar) ===================== */
+  var STRICT_ALARM_WINDOW_MS = 24 * 60 * 60 * 1000;
+  var strictAlarmInterval = null;
+  var strictAlarmAudioActive = false;
+
+  function strictAlarmMap(){
+    if (!state.strictAlarms || !isRecord(state.strictAlarms)) state.strictAlarms = {};
+    return state.strictAlarms;
+  }
+  function strictAlarmResolvedMap(){
+    if (!state.strictAlarmResolved || !isRecord(state.strictAlarmResolved)) state.strictAlarmResolved = {};
+    return state.strictAlarmResolved;
+  }
+  function strictAlarmKey(ds, id){ return ds + "|" + id; }
+  function validTimeHHMM(t){ return typeof t === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(t); }
+  function setStrictAlarm(ds, id, time, label){
+    if (!validArchiveDate(ds) || !id || !validTimeHHMM(time)) return false;
+    var key = strictAlarmKey(ds, id);
+    strictAlarmMap()[key] = { ds: ds, taskId: id, time: time, label: String(label || "Tarea").trim().slice(0, 140) || "Tarea" };
+    if (state.strictAlarmResolved && state.strictAlarmResolved[key]) delete state.strictAlarmResolved[key];
+    return true;
+  }
+  function clearStrictAlarmEntry(ds, id){
+    var key = strictAlarmKey(ds, id);
+    if (state.strictAlarms && state.strictAlarms[key]) delete state.strictAlarms[key];
+  }
+  function hasStrictAlarm(ds, id){
+    var map = state && state.strictAlarms;
+    return !!(map && map[strictAlarmKey(ds, id)]);
+  }
+  function isStrictAlarmActive(ds, id){
+    return hasStrictAlarm(ds, id) && getStatus(ds, id) !== "done";
+  }
+  function getArmedStrictAlarmIds(ds, id){
+    var source = "strict:" + ds + ":" + id;
+    return Object.keys((state && state.nativeArmed) || {}).filter(function(nid){
+      var e = state.nativeArmed[nid];
+      return e && e.sourceKey === source;
     });
+  }
+  function syncRecurringStrictAlarms(){
+    if (!state || !dataReady || window.isImportingBackup) return false;
+    var today = todayStr(), tomorrow = addDays(today, 1), changed = false;
+    var map = strictAlarmMap(), resolved = strictAlarmResolvedMap();
+    [today, tomorrow].forEach(function(ds){
+      getTasksForDate(ds).forEach(function(t){
+        if (t.type !== "habit" && t.type !== "routine") return;
+        var src = (t.type === "habit" ? state.habits : state.routines).find(function(x){ return x.id === t.id; });
+        if (!src || !src.strictAlarm || !validTimeHHMM(src.time)) return;
+        var key = strictAlarmKey(ds, t.id);
+        if (getStatus(ds, t.id) === "done" || resolved[key]) return;
+        var cur = map[key];
+        if (!cur || cur.time !== src.time || cur.label !== t.text){
+          map[key] = { ds: ds, taskId: t.id, time: src.time, label: String(t.text || "Tarea").trim().slice(0, 140) || "Tarea" };
+          changed = true;
+        }
+      });
+    });
+    if (changed) persist();
+    return changed;
+  }
+  function activeOverdueStrictAlarms(){
+    if (!state || !dataReady || emergencyActive()) return [];
+    var now = nowMs(), today = todayStr(), tr = state.tracking || {};
+    var map = state.strictAlarms || {};
+    var out = [];
+    Object.keys(map).forEach(function(key){
+      var sa = map[key];
+      if (!sa || !validArchiveDate(sa.ds) || !validTimeHHMM(sa.time)) return;
+      if (sa.ds > today) return;
+      var at = calendarAt(sa.ds, sa.time);
+      if (!Number.isFinite(at) || at > now) return;
+      if (now - at > 18 * 3600000) return;
+      if (getStatus(sa.ds, sa.taskId) === "done") return;
+      if (tr.status === "task" && tr.taskDs === sa.ds && tr.taskId === sa.taskId) return;
+      var task = getTasksForDate(sa.ds).find(function(x){ return x.id === sa.taskId; });
+      if (!task) return;
+      out.push({ ds: sa.ds, taskId: sa.taskId, time: sa.time, label: task.text || sa.label, at: at });
+    });
+    return out.sort(function(a, b){ return a.at - b.at; });
+  }
+  function resolveStrictAlarm(ds, id, skipAndroidCancel){
+    var key = strictAlarmKey(ds, id);
+    var hadEntry = !!(state.strictAlarms && state.strictAlarms[key]);
+    if (hadEntry) delete state.strictAlarms[key];
+    var isRecurring = (state.habits || []).some(function(h){ return h.id === id; }) || (state.routines || []).some(function(r){ return r.id === id; });
+    if (hadEntry || isRecurring) strictAlarmResolvedMap()[key] = nowMs();
+    var armedIds = getArmedStrictAlarmIds(ds, id);
+    armedIds.forEach(function(nid){
+      if (state.nativeArmed && state.nativeArmed[nid]) delete state.nativeArmed[nid];
+    });
+    renderStrictAlarmBanner();
+    syncStrictAlarmAudio();
+    if (!skipAndroidCancel && armedIds.length && nativeCanNavigate()){
+      launchNativeTimer(activationUri({ nonce: armedIds[0], seconds: 0, label: "Alarma estricta" }, "cancel"));
+    }
+    return armedIds;
+  }
+  function executeStrictAlarmFromBanner(ds, id){
+    if (emergencyActive()){ showToast("Reactiva el sistema para ejecutar tareas."); return; }
+    if (breakActive()){ showToast("Termina tu descanso para ejecutar la tarea."); return; }
+    if (!state.tracking || state.tracking.status === "inactive"){
+      startSessionWithTimer();
+      if (!state.tracking || state.tracking.status === "inactive") return;
+    }
+    playTask(ds, id);
+  }
+  function playStrictAlarmBeep(){
+    try {
+      if (!audioCtx){
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        audioCtx = new AC();
+      }
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(function(){});
+      var t = audioCtx.currentTime;
+      [0, 0.28].forEach(function(offset, idx){
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(idx === 0 ? 880 : 1174, t + offset);
+        gain.gain.setValueAtTime(0.001, t + offset);
+        gain.gain.linearRampToValueAtTime(0.14, t + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.22);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(t + offset); osc.stop(t + offset + 0.24);
+      });
+    } catch(e){}
+  }
+  function stopStrictAlarmSound(){
+    if (strictAlarmInterval){ clearInterval(strictAlarmInterval); strictAlarmInterval = null; }
+    strictAlarmAudioActive = false;
+  }
+  function syncStrictAlarmAudio(){
+    var due = activeOverdueStrictAlarms();
+    var want = due.length > 0 && !emergencyActive() && !breakActive();
+    if (want && !strictAlarmAudioActive){
+      strictAlarmAudioActive = true;
+      playStrictAlarmBeep();
+      strictAlarmInterval = setInterval(playStrictAlarmBeep, 2200);
+    } else if (!want && strictAlarmAudioActive){
+      stopStrictAlarmSound();
+    }
+  }
+  function renderStrictAlarmBanner(){
+    var box = document.getElementById("strictAlarmBanner");
+    if (!box) return;
+    var due = activeOverdueStrictAlarms();
+    if (!due.length){
+      box.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    var first = due[0];
+    box.hidden = false;
+    box.innerHTML =
+      '<div class="strict-alarm-text">' +
+        '<strong>🚨 Alarma estricta · ' + escapeHtml(first.time) + (due.length > 1 ? ' (+' + (due.length - 1) + ' más)' : '') + '</strong>' +
+        '<span>' + escapeHtml(first.label) + ' — No dejará de sonar hasta que la ejecutes desde Bitácora.</span>' +
+      '</div>' +
+      '<button type="button" class="strict-alarm-cta" data-action="strict-execute" data-date="' + escapeHtml(first.ds) + '" data-id="' + escapeHtml(first.taskId) + '">▶ Ejecutar tarea ahora</button>';
+  }
+  function checkStrictAlarms(){
+    if (!state || !dataReady || window.isImportingBackup) return;
+    renderStrictAlarmBanner();
+    syncStrictAlarmAudio();
+  }
+  function getUnarmedStrictEntries(){
+    return nativeTimerDesired().filter(function(e){ return !!e.strict; });
+  }
+  function armAllStrictAlarmsAndroid(){
+    if (emergencyActive()){ showToast("Reactiva el sistema primero."); return false; }
+    var entries = getUnarmedStrictEntries();
+    if (!entries.length){ showToast("No hay alarmas estrictas pendientes en las próximas 24 horas."); return false; }
+    var now = nowMs(), items = [];
+    entries.forEach(function(e){
+      var secs = Math.ceil((e.at - now) / 1000);
+      if (secs < 1 || secs > 86400) return;
+      items.push({ id: e.id, seconds: secs, label: e.label, strict: true });
+      nativeTimerData.sent[e.id] = { at: e.at, label: e.label, sourceKey: e.key, strict: true };
+    });
+    if (!items.length){ showToast("Las alarmas estrictas están fuera de la ventana de 24 horas."); return false; }
+    saveNativeTimers();
+    nativeTimerRows = "";
+    updateNativeTimers();
+    var uri = batchActivationUri(items);
+    if (!uri){ showToast("No se pudo preparar el lote de alarmas."); return false; }
+    launchNativeTimer(uri);
+    showToast("Enviando " + items.length + " alarma(s) estricta(s) a Android…");
+    return true;
   }
 
-  /* Seguimiento diario: compromisos explícitos, avisos y recibos de cierre. */
-  var followPromptKey=null,followLastPromptAt=0,followPromptDue=true,followPickerOpen=false;
-  function followToday(){return dateToStr(new Date(nowMs()));}
-  function followState(){
-    if(!state.follow)state.follow={version:1,enabled:false,days:{}};
-    return state.follow;
+  /* ===================== Control por IA (Copiar prompt / Pegar plan) ===================== */
+  var aiControlOpen = false, aiControlDraft = "", aiControlPreview = null;
+
+  function buildAiControlPrompt(){
+    var today = todayStr(), dow = strToDate(today).getDay(), now = new Date(nowMs());
+    var hhmm = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    var horizon = addDays(today, 7);
+    var habitsSnap = (state.habits || []).filter(function(h){ return !h.archivedAt; }).slice(0, 25).map(function(h){
+      var o = { id: h.id, text: h.text };
+      if (h.time) o.time = h.time;
+      if (h.strictAlarm) o.strictAlarm = true;
+      if (h.dayTasks) o.dayTasks = h.dayTasks;
+      if (h.isPaused) o.paused = true;
+      return o;
+    });
+    var routinesSnap = (state.routines || []).slice(0, 25).map(function(r){
+      var o = { id: r.id, text: r.text, days: r.days };
+      if (r.time) o.time = r.time;
+      if (r.strictAlarm) o.strictAlarm = true;
+      if (r.dayTasks) o.dayTasks = r.dayTasks;
+      if (r.isPaused) o.paused = true;
+      return o;
+    });
+    var tasksSnap = (state.oneoff || []).filter(function(t){
+      return !t.purchased && !t.isEmergencyTask && t.date >= today && t.date <= horizon && getStatus(t.date, t.id) !== "done";
+    }).slice(0, 60).map(function(t){
+      var o = { id: t.id, text: t.text, date: t.date };
+      var rm = getReminder(t.date, t.id);
+      if (rm) o.time = rm;
+      if (hasStrictAlarm(t.date, t.id)) o.strictAlarm = true;
+      var tl = state.timeLog && state.timeLog[t.date];
+      var lim = tl && tl.taskLimits && tl.taskLimits[t.id];
+      if (lim) o.durationMin = Math.round(lim / 60);
+      if (t.subtasks && t.subtasks.length) o.subtasks = t.subtasks.map(function(s){ return s.text; });
+      return o;
+    });
+    var snapshot = {
+      today: today,
+      weekday: DAY_FULL[dow],
+      currentTime: hhmm,
+      habits: habitsSnap,
+      routines: routinesSnap,
+      pendingTasksNext7Days: tasksSnap
+    };
+    return [
+      "Eres mi planificador para la app Bitácora.",
+      "Hoy es " + DAY_FULL[dow] + " " + today + " (hora local " + hhmm + ").",
+      "",
+      "ALCANCE ESTRICTO (MUY IMPORTANTE):",
+      "- SOLO puedes crear, modificar o eliminar: tareas puntuales (tasks), hábitos (habits) y rutinas semanales (routines).",
+      "- NO toques evidencias, proyectos, monedas, historial de días pasados ni el apagado de emergencia.",
+      "- Responde ÚNICAMENTE con un bloque ```json``` válido siguiendo el esquema exacto.",
+      "- Si quiero una alarma que NO deje de sonar hasta ejecutar la tarea desde Bitácora, pon \"strictAlarm\": true y una \"time\" en formato \"HH:MM\" (24 h).",
+      "- Para rutinas/hábitos con distinta tarea por día usa \"dayTasks\" con claves \"0\"=Dom, \"1\"=Lun, \"2\"=Mar, \"3\"=Mié, \"4\"=Jue, \"5\"=Vie, \"6\"=Sáb.",
+      "- En \"mode\": usa \"merge\" para añadir/actualizar/eliminar lo que indiques, o \"replace_day\" para reemplazar solo las tareas pendientes de \"date\" (nunca borra tareas ya completadas).",
+      "- Para modificar un elemento existente incluye su \"id\". Para eliminarlo pon \"action\": \"delete\" con su \"id\".",
+      "",
+      "ESQUEMA JSON:",
+      "```json",
+      "{",
+      '  "schema": "bitacora_ai_plan_v1",',
+      '  "mode": "merge",',
+      '  "date": "' + today + '",',
+      '  "note": "Resumen breve del plan",',
+      '  "tasks": [',
+      '    { "text": "Estudiar cálculo", "date": "' + today + '", "time": "15:00", "durationMin": 45, "strictAlarm": true, "subtasks": ["Repasar derivadas", "5 ejercicios"] }',
+      "  ],",
+      '  "habits": [',
+      '    { "text": "Lectura diaria", "time": "21:00", "strictAlarm": true, "dayTasks": { "1": "Ficción", "3": "Historia" } }',
+      "  ],",
+      '  "routines": [',
+      '    { "text": "Gimnasio", "days": [1, 2, 3, 5], "time": "07:00", "strictAlarm": true, "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" } }',
+      "  ]",
+      "}",
+      "```",
+      "",
+      "ESTADO ACTUAL (solo lectura de referencia):",
+      JSON.stringify(snapshot, null, 2),
+      "",
+      "A continuación te diré qué quiero agendar o cambiar:"
+    ].join("\n");
   }
-  function followKey(id,subId){return subId?'sub:'+id+':'+subId:'task:'+id;}
-  function followTimeAt(ds,time){
-    if(typeof time!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time))return null;
-    var d=strToDate(ds),parts=time.split(':');d.setHours(Number(parts[0]),Number(parts[1]),0,0);return d.getTime();
+
+  function extractJsonBlock(rawText){
+    var text = String(rawText || "").trim();
+    if (!text) throw new Error("Pega primero la respuesta JSON de la IA.");
+    var fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced && fenced[1]) text = fenced[1].trim();
+    else {
+      var start = text.indexOf("{"), end = text.lastIndexOf("}");
+      if (start >= 0 && end > start) text = text.slice(start, end + 1);
+    }
+    var parsed;
+    try { parsed = JSON.parse(text); }
+    catch(e){ throw new Error("No se encontró un JSON válido. Asegúrate de copiar el bloque JSON completo de la IA."); }
+    if (!isRecord(parsed)) throw new Error("El plan debe ser un objeto JSON.");
+    return parsed;
   }
-  function followProposeTime(ds){
-    var start=Math.max(nowMs()+60000,followTimeAt(ds,'06:00')),end=followTimeAt(ds,'22:30');
-    if(end<start)end=Math.max(start,followTimeAt(ds,'23:59'));
-    var at=Math.min(followTimeAt(ds,'23:59'),start+Math.random()*Math.max(0,end-start));
-    var d=new Date(at);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
-  }
-  function syncFollowDay(){
-    var f=followState(),ds=followToday();if(!f.enabled)return f.days[ds]||null;
-    var changed=false,day=f.days[ds];
-    if(!day){day=f.days[ds]={createdAt:nowMs(),settledAt:null,entries:{},penalties:{}};changed=true;}
-    getTasksForDate(ds).forEach(function(t){
-      if(t.purchased)return;
-      function add(sub){
-        var key=followKey(t.id,sub&&sub.id);
-        if(!day.entries[key]){day.entries[key]={key:key,taskId:t.id,subId:sub?sub.id:null,text:sub?sub.text:t.text,parentText:t.text,selected:!sub,time:null,durationMin:null,proposal:followProposeTime(ds),startedAt:null,completedAt:null,notices:{},confirmationPending:false};changed=true;}
+
+  function parseAiControlPlan(rawText){
+    var p = extractJsonBlock(rawText);
+    var mode = p.mode === "replace_day" ? "replace_day" : "merge";
+    var defaultDate = validArchiveDate(p.date) ? p.date : todayStr();
+    var note = typeof p.note === "string" ? p.note.trim().slice(0, 240) : "";
+    var tasksIn = p.tasks === undefined ? [] : p.tasks;
+    var habitsIn = p.habits === undefined ? [] : p.habits;
+    var routinesIn = p.routines === undefined ? [] : p.routines;
+    if (!Array.isArray(tasksIn) || !Array.isArray(habitsIn) || !Array.isArray(routinesIn))
+      throw new Error("Los campos tasks, habits y routines deben ser listas.");
+    if (tasksIn.length > 60 || habitsIn.length > 40 || routinesIn.length > 40)
+      throw new Error("El plan excede el máximo permitido por seguridad.");
+
+    var cleanId = function(v){ return typeof v === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(v) ? v : null; };
+    var tasks = [], habits = [], routines = [], summary = [], strictCount = 0;
+
+    tasksIn.forEach(function(item, idx){
+      if (!isRecord(item)) throw new Error("Tarea #" + (idx + 1) + " inválida.");
+      var action = item.action === "delete" ? "delete" : "upsert";
+      var id = cleanId(item.id);
+      if (action === "delete"){
+        if (!id) throw new Error("Para eliminar una tarea debes incluir su id.");
+        tasks.push({ action: "delete", id: id });
+        summary.push("🗑 Eliminar tarea (" + id + ")");
+        return;
       }
-      add(null);(t.subtasks||[]).forEach(add);
+      var text = typeof item.text === "string" ? item.text.trim().slice(0, 140) : "";
+      if (!text) throw new Error("La tarea #" + (idx + 1) + " no tiene texto.");
+      var ds = item.date === undefined ? defaultDate : String(item.date).trim();
+      if (!validArchiveDate(ds)) throw new Error("Fecha inválida en tarea «" + text + "».");
+      var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida (usa HH:MM) en tarea «" + text + "».");
+      var dur = null;
+      if (item.durationMin !== undefined && item.durationMin !== null && item.durationMin !== ""){
+        var dn = Number(item.durationMin);
+        if (!Number.isFinite(dn) || dn < 1 || dn > 1440) throw new Error("Duración inválida en tarea «" + text + "».");
+        dur = Math.round(dn);
+      }
+      var strict = !!item.strictAlarm && !!time;
+      if (strict) strictCount++;
+      var subtasks = Array.isArray(item.subtasks) ? item.subtasks.map(function(s){
+        if (typeof s === "string") return s.trim().slice(0, 120);
+        if (isRecord(s) && typeof s.text === "string") return s.text.trim().slice(0, 120);
+        return "";
+      }).filter(Boolean).slice(0, 30) : undefined;
+      tasks.push({ action: "upsert", id: id, text: text, date: ds, time: time, durationMin: dur, strictAlarm: strict, clearTime: item.time === null || item.time === "", subtasks: subtasks });
+      summary.push("📌 " + (id ? "Actualizar" : "Nueva") + " tarea: " + text + " (" + ds + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : "") + ")");
     });
-    if(changed)persist();return day;
+
+    habitsIn.forEach(function(item, idx){
+      if (!isRecord(item)) throw new Error("Hábito #" + (idx + 1) + " inválido.");
+      var action = item.action === "delete" ? "delete" : "upsert";
+      var id = cleanId(item.id);
+      if (action === "delete"){
+        if (!id) throw new Error("Para archivar un hábito debes incluir su id.");
+        habits.push({ action: "delete", id: id });
+        summary.push("🗑 Archivar hábito (" + id + ")");
+        return;
+      }
+      var text = typeof item.text === "string" ? item.text.trim().slice(0, 120) : "";
+      if (!text) throw new Error("El hábito #" + (idx + 1) + " no tiene texto.");
+      var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en hábito «" + text + "».");
+      var strict = !!item.strictAlarm && !!time;
+      if (strict) strictCount++;
+      var dayTasks = item.dayTasks === null ? null : (item.dayTasks !== undefined ? sanitizeDayTasks(item.dayTasks) : undefined);
+      if (item.dayTasks !== undefined && item.dayTasks !== null && !isRecord(item.dayTasks))
+        throw new Error("dayTasks inválido en hábito «" + text + "».");
+      habits.push({ action: "upsert", id: id, text: text, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks });
+      summary.push("🔥 " + (id ? "Actualizar" : "Nuevo") + " hábito: " + text + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : ""));
+    });
+
+    routinesIn.forEach(function(item, idx){
+      if (!isRecord(item)) throw new Error("Rutina #" + (idx + 1) + " inválida.");
+      var action = item.action === "delete" ? "delete" : "upsert";
+      var id = cleanId(item.id);
+      if (action === "delete"){
+        if (!id) throw new Error("Para eliminar una rutina debes incluir su id.");
+        routines.push({ action: "delete", id: id });
+        summary.push("🗑 Eliminar rutina (" + id + ")");
+        return;
+      }
+      var text = typeof item.text === "string" ? item.text.trim().slice(0, 100) : "";
+      if (!text) throw new Error("La rutina #" + (idx + 1) + " no tiene texto.");
+      if (!Array.isArray(item.days) || !item.days.length) throw new Error("La rutina «" + text + "» debe indicar days (0..6).");
+      var days = item.days.map(Number).filter(function(d, i, arr){ return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === i; });
+      if (!days.length) throw new Error("Días inválidos en rutina «" + text + "».");
+      var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en rutina «" + text + "».");
+      var strict = !!item.strictAlarm && !!time;
+      if (strict) strictCount++;
+      var dayTasks = item.dayTasks === null ? null : (item.dayTasks !== undefined ? sanitizeDayTasks(item.dayTasks, days) : undefined);
+      if (item.dayTasks !== undefined && item.dayTasks !== null && !isRecord(item.dayTasks))
+        throw new Error("dayTasks inválido en rutina «" + text + "».");
+      routines.push({ action: "upsert", id: id, text: text, days: days, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks });
+      summary.push("🔁 " + (id ? "Actualizar" : "Nueva") + " rutina: " + text + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : ""));
+    });
+
+    if (!tasks.length && !habits.length && !routines.length && mode !== "replace_day")
+      throw new Error("El JSON no contiene cambios en tareas, hábitos ni rutinas.");
+
+    return {
+      plan: { mode: mode, date: defaultDate, note: note, tasks: tasks, habits: habits, routines: routines },
+      counts: { tasks: tasks.length, habits: habits.length, routines: routines.length, strict: strictCount },
+      summaryLines: summary
+    };
   }
-  function followEntryDone(ds,entry){
-    var meta=completionTask(entry.taskId),item=meta&&meta.item;
-    if(!meta&&entry.completedAt!==null)return true;
-    var parentDone=!!(state.log[ds]&&state.log[ds][entry.taskId]);
-    if(meta&&meta.type==='project')parentDone=!!item.done&&(!item.doneAt||item.doneAt<=ds);
-    if(parentDone)return true;
-    if(!entry.subId)return false;
-    var sub=item&&(item.subtasks||[]).find(function(x){return x.id===entry.subId;});
-    return meta&&!meta.recurring?!!(sub&&sub.done&&(!sub.doneAt||sub.doneAt<=ds)):!!(state.log[ds]&&state.log[ds][entry.subId]);
-  }
-  function followAvailable(ds,entry){
-    return getTasksForDate(ds).some(function(t){return t.id===entry.taskId&&(!entry.subId||(t.subtasks||[]).some(function(sb){return sb.id===entry.subId;}));});
-  }
-  function collectFollowPenalties(c){
-    var due=Number(c.followPenaltyDue)||0,amount=Math.round(Math.min(Math.max(0,c.balance||0),due)*100)/100;
-    if(amount<=0)return 0;
-    c.balance=Math.round((c.balance-amount)*100)/100;c.followPenaltyDue=Math.round((due-amount)*100)/100;
-    recordCoinTransaction(c,-amount,'follow-penalty-collection',{label:'Pago de penalizaciones pendientes de seguimiento'});return amount;
-  }
-  function followPenaltyEligible(ds,entry){
-    return followTimeAt(ds,entry.time)!==null&&((entry.selected&&followAvailable(ds,entry))||entry.startedAt!==null);
-  }
-  function settleFollowDays(){
-    if(emergencyActive())return false;
-    if(!state.follow||!dataReady||window.isImportingBackup)return false;
-    var today=followToday(),changed=false;
-    Object.keys(state.follow.days).forEach(function(ds){
-      var day=state.follow.days[ds];if(ds>=today||day.settledAt!==null)return;
-      var missed={};
-      Object.values(day.entries).forEach(function(entry){
-        if(followPenaltyEligible(ds,entry)&&!emergencyCovers(followTimeAt(ds,entry.time))&&!followEntryDone(ds,entry))missed[entry.taskId]=entry;
+
+  function applyAiControlPlan(rawOrParsed){
+    if (!dataReady || window.isImportingBackup) throw new Error("Espera a que la bitácora termine de cargar.");
+    var parsed = (rawOrParsed && rawOrParsed.plan) ? rawOrParsed : parseAiControlPlan(rawOrParsed);
+    var plan = parsed.plan;
+    var applied = { tasks: 0, habits: 0, routines: 0, removed: 0, strict: 0 };
+
+    if (plan.mode === "replace_day"){
+      var keep = [];
+      (state.oneoff || []).forEach(function(o){
+        if (o.date === plan.date && !o.purchased && !o.isEmergencyTask && getStatus(plan.date, o.id) !== "done"){
+          setReminder(plan.date, o.id, null);
+          clearStrictAlarmEntry(plan.date, o.id);
+          applied.removed++;
+        } else {
+          keep.push(o);
+        }
       });
-      Object.keys(missed).forEach(function(id){
-        if(day.penalties[id])return;
-        var entry=missed[id],c=coinState(),charged=Math.round(Math.min(5,Math.max(0,c.balance||0))*100)/100;
-        c.balance=Math.round(((c.balance||0)-charged)*100)/100;c.followPenaltyDue=Math.round(((c.followPenaltyDue||0)+5-charged)*100)/100;
-        day.penalties[id]={amount:5,charged:charged,at:nowMs(),label:entry.parentText};
-        recordCoinTransaction(c,-charged,'follow-penalty',{label:'Seguimiento '+ds+': '+entry.parentText+' · penalización 5 🪙'+(charged<5?' · '+coinAmountLabel(5-charged)+' pendientes':''),penaltyDay:ds,penaltyTaskId:id,assessedAmount:5});
-      });
-      day.settledAt=nowMs();changed=true;
+      state.oneoff = keep;
+    }
+
+    plan.tasks.forEach(function(t){
+      if (t.action === "delete"){
+        var existingDel = (state.oneoff || []).find(function(o){ return o.id === t.id; });
+        if (!existingDel || existingDel.purchased || existingDel.isEmergencyTask) return;
+        if (getStatus(existingDel.date, existingDel.id) === "done") return;
+        setReminder(existingDel.date, existingDel.id, null);
+        clearStrictAlarmEntry(existingDel.date, existingDel.id);
+        state.oneoff = state.oneoff.filter(function(o){ return o.id !== t.id; });
+        applied.removed++;
+        return;
+      }
+      var existing = t.id ? (state.oneoff || []).find(function(o){ return o.id === t.id; }) : null;
+      var targetId, targetDate = t.date;
+      if (existing){
+        if (existing.date !== t.date){
+          var oldRem = getReminder(existing.date, existing.id);
+          setReminder(existing.date, existing.id, null);
+          clearStrictAlarmEntry(existing.date, existing.id);
+          existing.date = t.date;
+          if (!t.time && !t.clearTime && oldRem) setReminder(t.date, existing.id, oldRem);
+        }
+        existing.text = t.text;
+        if (t.subtasks !== undefined){
+          existing.subtasks = t.subtasks.map(function(st){ return { id: uid(), text: st, done: false }; });
+        }
+        targetId = existing.id;
+      } else {
+        targetId = t.id || uid();
+        var obj = { id: targetId, text: t.text, date: t.date };
+        if (t.subtasks && t.subtasks.length){
+          obj.subtasks = t.subtasks.map(function(st){ return { id: uid(), text: st, done: false }; });
+        }
+        state.oneoff.push(obj);
+        rememberSavedTask(t.text);
+      }
+      if (t.time){
+        setReminder(targetDate, targetId, t.time);
+        if (t.strictAlarm){
+          setStrictAlarm(targetDate, targetId, t.time, t.text);
+          applied.strict++;
+        } else {
+          clearStrictAlarmEntry(targetDate, targetId);
+        }
+      } else if (t.clearTime){
+        setReminder(targetDate, targetId, null);
+        clearStrictAlarmEntry(targetDate, targetId);
+      }
+      if (t.durationMin !== null){
+        if (!state.timeLog[targetDate]) state.timeLog[targetDate] = { thinking: 0, tasks: {}, subtasks: {} };
+        if (!state.timeLog[targetDate].taskLimits) state.timeLog[targetDate].taskLimits = {};
+        state.timeLog[targetDate].taskLimits[targetId] = t.durationMin * 60;
+      }
+      applied.tasks++;
     });
-    if(changed){persist();updateCoinBar();}return changed;
-  }
-  function setFollowEnabled(enabled){
-    var f=followState();f.enabled=!!enabled;
-    if(!enabled)closeFollowPrompt();else{syncFollowDay();followPromptDue=true;}
-    persist();renderActiveTab();if(enabled)showToast('Seguimiento activado. Elige tus compromisos y fija sus horarios.');
-  }
-  function selectFollowEntry(key,selected){
-    var day=syncFollowDay(),entry=day&&day.entries[key];if(!entry)return false;
-    entry.selected=!!selected;if(followPromptKey===key)closeFollowPrompt();
-    persist();refreshFollowSelection();return true;
-  }
-  /* Conservar el selector y el checkbox enfocado evita cierres y saltos de scroll. */
-  function refreshFollowSelection(){
-    var current=document.getElementById('followSelectedList');if(!current)return;
-    var template=document.createElement('template');template.innerHTML=renderFollowPanel();
-    var updated=template.content.querySelector('#followSelectedList');if(!updated)return;
-    var rows=new Map();current.querySelectorAll('[data-follow-key]').forEach(function(row){rows.set(row.getAttribute('data-follow-key'),row);});
-    var children=Array.from(updated.childNodes).map(function(node){
-      var key=node.nodeType===1&&node.getAttribute('data-follow-key');
-      return key&&rows.has(key)?rows.get(key):node;
+
+    plan.habits.forEach(function(h){
+      if (h.action === "delete"){
+        var hd = (state.habits || []).find(function(x){ return x.id === h.id && !x.archivedAt; });
+        if (hd){ hd.archivedAt = todayStr(); clearStrictAlarmEntry(todayStr(), hd.id); applied.removed++; }
+        return;
+      }
+      var existing = h.id ? (state.habits || []).find(function(x){ return x.id === h.id; }) : null;
+      if (existing){
+        existing.text = h.text;
+        if (h.time) existing.time = h.time; else if (h.clearTime) delete existing.time;
+        if (h.strictAlarm && existing.time){ existing.strictAlarm = true; applied.strict++; }
+        else if (h.clearTime || h.strictAlarm === false) delete existing.strictAlarm;
+        if (h.dayTasks === null) delete existing.dayTasks;
+        else if (h.dayTasks !== undefined) existing.dayTasks = h.dayTasks;
+      } else {
+        var nh = { id: h.id || uid(), text: h.text, createdAt: todayStr() };
+        if (h.time) nh.time = h.time;
+        if (h.strictAlarm && h.time){ nh.strictAlarm = true; applied.strict++; }
+        if (h.dayTasks) nh.dayTasks = h.dayTasks;
+        state.habits.push(nh);
+      }
+      applied.habits++;
     });
-    /* Reutilizar filas existentes conserva también sus horarios aún en edición. */
-    children.forEach(function(node,index){if(current.childNodes[index]!==node)current.insertBefore(node,current.childNodes[index]||null);});
-    while(current.childNodes.length>children.length)current.lastChild.remove();
-    var day=followState().days[followToday()];
-    document.querySelectorAll('[data-action="follow-select"]').forEach(function(box){var e=day&&day.entries[box.getAttribute('data-key')];if(e)box.checked=e.selected;});
-  }
-  function saveFollowPlan(key,time,duration){
-    var day=syncFollowDay(),entry=day&&day.entries[key],at=followTimeAt(followToday(),time);
-    var mins=duration===''||duration===null?null:Number(duration);
-    if(!entry||!entry.selected||at===null||at<nowMs()-60000||(mins!==null&&(!Number.isInteger(mins)||mins<1||mins>1440))){showToast('Elige una hora de hoy que aún no haya pasado y una duración de 1 a 1440 minutos, o déjala vacía.');return false;}
-    entry.time=time;entry.durationMin=mins;entry.notices={};entry.confirmationPending=false;
-    /* Reprogramar una tarea ya iniciada permite retomarla, sin borrar el compromiso. */
-    entry.autoStartedAt=null;
-    closeFollowPrompt();persist();renderActiveTab();return true;
-  }
-  function closeFollowPrompt(){
-    var modal=document.getElementById('followPlanModal');modal.classList.remove('open');
-    if(modal.contains(document.activeElement))document.activeElement.blur();
-    followPromptKey=null;followLastPromptAt=nowMs();
-  }
-  function openFollowPrompt(key,confirmTime){
-    var day=syncFollowDay(),entry=day&&day.entries[key];if(!entry||!entry.selected||followEntryDone(followToday(),entry))return;
-    if(document.querySelector('.modal-overlay.open,.ai-preview'))return;
-    if(!entry.time&&followTimeAt(followToday(),entry.proposal)<nowMs()-60000){entry.proposal=followProposeTime(followToday());persist();}
-    followPromptKey=key;followLastPromptAt=nowMs();followPromptDue=false;
-    document.getElementById('followPlanTitle').textContent=confirmTime?'¿Se ejecutará a esta hora?':'¿A qué hora vas a hacer esta tarea?';
-    document.getElementById('followPlanName').textContent=entry.text;
-    document.getElementById('followPlanTime').value=entry.time||entry.proposal;
-    document.getElementById('followPlanDuration').value=entry.durationMin===null?'':entry.durationMin;
-    document.getElementById('followPlanConfirm').hidden=!confirmTime;
-    document.getElementById('followPlanModal').classList.add('open');document.getElementById('followPlanTime').focus();
-  }
-  function confirmFollowTime(){
-    var day=followState().days[followToday()],entry=day&&day.entries[followPromptKey];if(!entry)return;
-    entry.confirmationPending=false;entry.confirmedAt=nowMs();closeFollowPrompt();persist();
-  }
-  function notifyFollow(entry,ds,stage,message){
-    if(entry.notices[stage])return;
-    entry.notices[stage]=nowMs();
-    fireDeadlineAlarm('follow:'+ds+':'+entry.key+':'+entry.time+':'+stage,message+' · '+entry.text);
+
+    plan.routines.forEach(function(r){
+      if (r.action === "delete"){
+        var beforeLen = (state.routines || []).length;
+        state.routines = (state.routines || []).filter(function(x){ return x.id !== r.id; });
+        if (state.routines.length < beforeLen){ clearStrictAlarmEntry(todayStr(), r.id); applied.removed++; }
+        return;
+      }
+      var existing = r.id ? (state.routines || []).find(function(x){ return x.id === r.id; }) : null;
+      if (existing){
+        existing.text = r.text;
+        existing.days = r.days;
+        if (r.time) existing.time = r.time; else if (r.clearTime) existing.time = "";
+        if (r.strictAlarm && existing.time){ existing.strictAlarm = true; applied.strict++; }
+        else if (r.clearTime || r.strictAlarm === false) delete existing.strictAlarm;
+        if (r.dayTasks === null) delete existing.dayTasks;
+        else if (r.dayTasks !== undefined) existing.dayTasks = r.dayTasks;
+      } else {
+        var nr = { id: r.id || uid(), text: r.text, days: r.days, time: r.time || "", createdAt: todayStr() };
+        if (r.strictAlarm && r.time){ nr.strictAlarm = true; applied.strict++; }
+        if (r.dayTasks) nr.dayTasks = r.dayTasks;
+        state.routines.push(nr);
+      }
+      applied.routines++;
+    });
+
+    aiControlDraft = "";
+    aiControlPreview = null;
+    syncRecurringStrictAlarms();
     persist();
+    queueCalendarSync();
+    renderActiveTab();
+    updateNativeTimers();
+    checkStrictAlarms();
+    return { ok: true, counts: applied };
   }
-  function startFollowEntry(ds,entry){
-    if(nativeBlocked())return false;
-    if(!state.tracking||state.tracking.status==='inactive'||!state.tracking.sessionEndsAt||nowMs()>=state.tracking.sessionEndsAt||breakActive()||state.tracking.status==='task')return false;
-    if(followEntryDone(ds,entry))return false;
-    if(beginNativeRequest({kind:"follow",ds:ds,key:entry.key},entry.durationMin===null?0:entry.durationMin*60,entry.text))return false;
-    flushTime();var tr=state.tracking,tl=state.timeLog[ds]||(state.timeLog[ds]={thinking:0,tasks:{},subtasks:{}});
-    var map=entry.subId?(tl.subtasks||(tl.subtasks={})):(tl.tasks||(tl.tasks={})),base=map[entry.subId||entry.taskId]||0;
-    var limit=entry.durationMin===null?null:Math.round(base+entry.durationMin*60);
-    var limits=entry.subId?(tl.subtaskLimits||(tl.subtaskLimits={})):(tl.taskLimits||(tl.taskLimits={}));
-    if(limit===null)delete limits[entry.subId||entry.taskId];else limits[entry.subId||entry.taskId]=limit;
-    tr.status='task';tr.taskId=entry.taskId;tr.subtaskId=entry.subId;tr.taskDs=ds;tr.startTime=nowMs();tr.targetLimit=limit;tr.followKey=entry.key;
-    applyTaskDifficultyOnStart(entry.taskId);
-    if(!tl.autoStarts)tl.autoStarts={};tl.autoStarts[entry.taskId]=true;
-    entry.startedAt=entry.startedAt===null?nowMs():entry.startedAt;entry.autoStartedAt=nowMs();
-    entry.confirmationPending=false;if(followPromptKey===entry.key)closeFollowPrompt();
-    noteFollowManualStart(ds,entry.taskId,entry.subId);
-    persist();safeRerenderActiveTab();showToast('▶ Seguimiento: '+entry.text+(limit===null?' · sin límite de tiempo':''));return true;
+
+  function copyAiControlPrompt(){
+    var promptText = buildAiControlPrompt();
+    var box = document.getElementById("aiControlPromptBox");
+    if (box){ box.value = promptText; }
+    function fallbackCopy(){
+      if (!box) return;
+      box.focus(); box.select();
+      try { document.execCommand("copy"); showToast("📋 Prompt copiado. Pégalo en tu IA favorita."); }
+      catch(e){ showToast("Selecciona el texto del cuadro 1 para copiarlo."); }
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(promptText).then(function(){
+        showToast("📋 Prompt copiado. Pégalo en tu IA favorita.");
+      }).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
   }
-  function followTick(){
-    if(emergencyActive())return;
-    if(!state||!dataReady||window.isImportingBackup||!state.follow)return;
-    settleFollowDays();var f=followState();if(!f.enabled)return;
-    var day=syncFollowDay(),ds=followToday(),now=nowMs(),changed=false,tr=state.tracking;
-    var entries=Object.values(day.entries);
-    entries.forEach(function(entry){
-      var done=followEntryDone(ds,entry);
-      if(entry.completedAt===null&&done){entry.completedAt=now;changed=true;}
-      if(entry.completedAt!==null&&!done){entry.completedAt=null;changed=true;}
-      if(entry.selected&&entry.startedAt===null&&tr&&tr.status==='task'&&tr.taskDs===ds&&tr.taskId===entry.taskId&&(!entry.subId||entry.subId===tr.subtaskId)){
-        entry.startedAt=now;entry.autoStartedAt=now;changed=true;
+  function previewAiControlFromUI(){
+    var box = document.getElementById("aiControlPasteBox");
+    aiControlDraft = box ? box.value : aiControlDraft;
+    try {
+      aiControlPreview = parseAiControlPlan(aiControlDraft);
+      aiControlOpen = true;
+      renderActiveTab();
+    } catch(e){
+      aiControlPreview = null;
+      var fb = document.getElementById("aiControlFeedback");
+      if (fb){ fb.className = "ai-control-feedback is-error"; fb.textContent = "⚠ " + e.message; }
+      else showToast(e.message);
+    }
+  }
+  function applyAiControlFromUI(){
+    var box = document.getElementById("aiControlPasteBox");
+    aiControlDraft = box ? box.value : aiControlDraft;
+    try {
+      var res = applyAiControlPlan(aiControlDraft);
+      var msg = "✅ Plan aplicado: " + res.counts.tasks + " tarea(s), " + res.counts.habits + " hábito(s), " + res.counts.routines + " rutina(s)" + (res.counts.strict ? " · " + res.counts.strict + " alarma(s) estricta(s)." : ".");
+      showToast(msg);
+      if (res.counts.strict && getUnarmedStrictEntries().length){
+        aiControlOpen = true;
+        renderActiveTab();
       }
-    });
-    if(changed)persist();
-    if(tr&&tr.status==='task'&&tr.followKey&&tr.targetLimit){
-      var running=day.entries[tr.followKey],tl=state.timeLog[ds]||{},elapsed=running&&running.subId?((tl.subtasks||{})[running.subId]||0)+(now-tr.startTime)/1000:getTaskLiveSeconds(ds,tr.taskId);
-      if(running&&elapsed>=tr.targetLimit){pauseTask();showToast('Terminó la duración planificada. Comprueba la tarea y márcala cumplida cuando corresponda.');return;}
-    }
-    var pending=entries.filter(function(e){return e.selected&&e.completedAt===null&&followAvailable(ds,e);});
-    pending.forEach(function(entry){
-      if(!entry.time||entry.autoStartedAt)return;
-      var left=(followTimeAt(ds,entry.time)-now)/60000;
-      if(left>30)return;
-      var stage=left<=0?'due':left<=15?15:30;
-      if(stage===30&&!entry.notices[30]){entry.confirmationPending=true;followPromptDue=true;}
-      notifyFollow(entry,ds,String(stage),stage==='due'?'Es la hora programada'+(breakActive()?' · espera a que termine tu descanso':tr.status==='inactive'?' · enciende tu sesión':' · lista para ejecutar'):'Faltan '+stage+' minutos. '+(stage===30?'Confirma o cambia la hora':'Se ejecutará a las '+entry.time));
-    });
-    if(!document.hidden&&!isTypingInField(document.activeElement)&&!document.querySelector('.modal-overlay.open,.ai-preview')){
-      var confirmation=pending.find(function(e){return e.confirmationPending&&!e.autoStartedAt;});
-      var missing=pending.find(function(e){return !e.time&&!e.autoStartedAt;});
-      if(confirmation&&(followPromptDue||now-followLastPromptAt>=5*60000))openFollowPrompt(confirmation.key,true);
-      else if(missing&&(followPromptDue||now-followLastPromptAt>=5*60000))openFollowPrompt(missing.key,false);
-    }
-    if(tr&&tr.status!=='inactive'&&tr.status!=='task'&&!breakActive()){
-      var due=pending.filter(function(e){return e.time&&!e.autoStartedAt&&followTimeAt(ds,e.time)<=now;}).sort(function(a,b){return a.time.localeCompare(b.time)||a.key.localeCompare(b.key);});
-      if(due.length)startFollowEntry(ds,due[0]);
+    } catch(e){
+      var fb = document.getElementById("aiControlFeedback");
+      if (fb){ fb.className = "ai-control-feedback is-error"; fb.textContent = "⚠ " + e.message; }
+      else showToast(e.message);
     }
   }
-  function renderFollowPanel(){
-    var f=followState(),day=f.enabled?syncFollowDay():f.days[followToday()],entries=day?Object.values(day.entries):[];
-    var selected=entries.filter(function(e){return e.selected&&followAvailable(followToday(),e);});
-    return '<section class="block follow-panel"><div class="block-title">Seguimiento de hoy</div><button type="button" class="btn-secondary" role="switch" aria-checked="'+f.enabled+'" data-action="follow-toggle">'+(f.enabled?'🟢 Desactivar seguimiento':'⚪ Activar seguimiento')+'</button>'+
-      '<p class="archive-help">Programa tus compromisos. Sin completar al cierre: <b>5 🪙 por tarea principal con hora.</b></p>' +
-      '<details class="follow-rules"><summary>Reglas</summary><p class="archive-help">Las subtareas se eligen por separado. Sin hora guardada no hay multa. Marcar completada basta; no se exige evidencia. Quitar antes de iniciar cancela el compromiso; quitar después no. Si falta saldo, queda pendiente.</p></details>' +
-      ((coinState().followPenaltyDue||0)>0?'<p style="color:var(--missed)">Penalizaciones pendientes: '+coinState().followPenaltyDue+' 🪙</p>':'')+
-      (f.enabled?'<details class="follow-picker" '+(followPickerOpen?'open':'')+'><summary>Elegir tareas y añadir subtareas</summary>'+entries.filter(function(e){return followAvailable(followToday(),e);}).map(function(e){return '<label><input type="checkbox" data-action="follow-select" data-key="'+escapeHtml(e.key)+'" '+(e.selected?'checked':'')+' /> '+(e.subId?'↳ ':'')+escapeHtml(e.text)+(e.subId?' <small>('+escapeHtml(e.parentText)+')</small>':'')+'</label>';}).join('')+'</details><div id="followSelectedList">'+(!selected.length?'<p class="archive-help">No hay tareas en tu lista. Puedes añadir tareas de hoy y seleccionarlas aquí.</p>':'')+
-      selected.map(function(e){var done=followEntryDone(followToday(),e);return '<article class="follow-entry" data-follow-key="'+escapeHtml(e.key)+'"><strong>'+(done?'✓ ':'')+escapeHtml(e.text)+'</strong>'+(e.subId?'<small>Subtarea de '+escapeHtml(e.parentText)+'</small>':'')+'<p class="archive-help">'+(done?'Cumplida':e.startedAt!==null?'Iniciada · pendiente de completar':e.time?'Programada a las '+e.time:'Falta fijar la hora')+' · '+(e.durationMin===null?'Duración sin límite':e.durationMin+' min')+'</p>'+(!done?'<form data-action="follow-save" data-key="'+escapeHtml(e.key)+'"><label>Hora<input required class="archive-search" type="time" name="time" aria-label="Hora de '+escapeHtml(e.text)+'" value="'+(e.time||'')+'" /></label><label>Duración (min)<input class="archive-search" type="number" name="duration" min="1" max="1440" step="1" placeholder="Sin límite" value="'+(e.durationMin===null?'':e.durationMin)+'" /></label><button type="submit" class="btn-secondary">Guardar horario</button><button type="button" class="btn-secondary" data-action="follow-propose" data-key="'+escapeHtml(e.key)+'">Proponer hora</button></form>':'')+'</article>';}).join('')+'</div>':'<p class="archive-help">Al activarlo podrás preparar tu lista y sus horarios. Los compromisos con hora guardada conservan su cierre del día.</p>')+'</section>';
+  function renderAiControlPanel(){
+    var unarmed = getUnarmedStrictEntries();
+    var promptVal = buildAiControlPrompt();
+    var previewHtml = "";
+    if (aiControlPreview){
+      previewHtml = '<div class="ai-control-feedback is-preview"><strong>Vista previa (' + escapeHtml(aiControlPreview.plan.mode) + ')</strong>' +
+        (aiControlPreview.plan.note ? '<div style="margin-top:4px;color:var(--text-light);">' + escapeHtml(aiControlPreview.plan.note) + '</div>' : '') +
+        '<ul>' + aiControlPreview.summaryLines.map(function(line){ return '<li>' + escapeHtml(line) + '</li>'; }).join('') + '</ul>' +
+      '</div>';
+    }
+    var strictBox = unarmed.length ? (
+      '<div class="ai-strict-list">' +
+        '<div><strong>🔔 ' + unarmed.length + ' alarma(s) estricta(s) lista(s) para Android</strong>' +
+        '<p class="archive-help" style="margin:4px 0 8px;">En Android no dejarán de sonar ni tendrán botón «Detener» hasta que ejecutes cada tarea desde Bitácora.</p></div>' +
+        '<button type="button" class="primary" data-action="arm-strict-batch">🔔 Activar ' + unarmed.length + ' alarma(s) estricta(s) en Android</button>' +
+      '</div>'
+    ) : '';
+    return '<details class="block ai-control-panel" id="aiControlPanel"' + (aiControlOpen ? ' open' : '') + '>' +
+      '<summary class="ai-control-summary"><span>🤖 Control por IA (Copiar / Pegar)</span>' +
+        (unarmed.length ? '<span class="ai-control-pill">🔔 ' + unarmed.length + ' estricta' + (unarmed.length === 1 ? '' : 's') + '</span>' : '<span class="ai-control-pill">Tareas · Hábitos</span>') +
+      '</summary>' +
+      '<p class="archive-help" style="margin:8px 0 10px;">Copia el prompt en cualquier modelo de texto (ChatGPT, Claude, Gemini, etc.) y pega su respuesta JSON abajo. Solo modifica <b>tareas, hábitos y rutinas</b>; nunca toca evidencias ni proyectos.</p>' +
+      '<div class="ai-control-section">' +
+        '<label for="aiControlPromptBox">1. Prompt para copiar (incluye tu estado actual)</label>' +
+        '<textarea id="aiControlPromptBox" class="ai-control-textarea" readonly rows="5">' + escapeHtml(promptVal) + '</textarea>' +
+        '<div class="ai-control-actions">' +
+          '<button type="button" class="primary" data-action="ai-copy-prompt">📋 Copiar prompt</button>' +
+          '<button type="button" class="btn-secondary" data-action="ai-refresh-prompt">🔄 Actualizar estado</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="ai-control-section">' +
+        '<label for="aiControlPasteBox">2. Pega aquí la respuesta de la IA</label>' +
+        '<textarea id="aiControlPasteBox" class="ai-control-textarea" rows="5" placeholder="Pega aquí el bloque JSON o la respuesta completa de la IA…">' + escapeHtml(aiControlDraft) + '</textarea>' +
+        '<div class="ai-control-actions">' +
+          '<button type="button" class="primary" data-action="ai-apply-paste">⚡ Aplicar cambios</button>' +
+          '<button type="button" class="btn-secondary" data-action="ai-preview-paste">👁 Revisar antes</button>' +
+          '<button type="button" class="btn-secondary" data-action="ai-clear-paste">Limpiar</button>' +
+        '</div>' +
+        '<div id="aiControlFeedback" class="ai-control-feedback" aria-live="polite"></div>' +
+        previewHtml +
+      '</div>' +
+      strictBox +
+    '</details>';
   }
 
   /* ===================== Render: pestaña Hoy ===================== */
@@ -6931,9 +7384,9 @@ function defaultState(){
       stampHtml = '<div class="stamp-wrap"><div class="stamp stamp-enter"><div class="stamp-main">CUMPLIDO</div><div class="stamp-sub">Jornada completa</div></div></div>';
     }
     return (
-      '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderFollowPanel() + renderRouletteButton(today) + '</section>' +
+      '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderAiControlPanel() + renderRouletteButton(today) + '</section>' +
       '<details class="block alarm-settings"><summary>🔔 Alarmas y app Android</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar app Android (v2.2.0)</a>' +
+        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.3.0/bitacora-alarmas-2.3.0.apk" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar app Android (v2.3.0)</a>' +
         '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
         '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
         '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
@@ -8247,13 +8700,16 @@ function defaultState(){
       if (typeof state.selectedProjectByDate === "undefined") state.selectedProjectByDate = {};
       state.savedTasks = Array.isArray(state.savedTasks) ? state.savedTasks : [];
       state.hiddenTaskSuggestions = Array.isArray(state.hiddenTaskSuggestions) ? state.hiddenTaskSuggestions : [];
+      state.strictAlarms = isRecord(state.strictAlarms) ? state.strictAlarms : {};
+      state.strictAlarmResolved = isRecord(state.strictAlarmResolved) ? state.strictAlarmResolved : {};
       /* Normalizar proyectos: asegurar que todos tengan array tasks */
       state.projects.forEach(function(p){ if (!p.tasks) p.tasks = []; });
       selectedCalendarDate = todayStr();
       
       dataReady = true;
       recoverNativeRequest();
-      settleFollowDays();
+      syncRecurringStrictAlarms();
+      checkStrictAlarms();
       var initializeWelcome=!state.rpg||!state.rpg.starter;
       rpgState();
       state.habits.forEach(function(h){ if(habitStreak(h)>=90) rpgState().forged[h.id]=todayStr(); });
@@ -8609,8 +9065,8 @@ function defaultState(){
       else if(nativeRequest.ack)handleNativeReturn();return;
     }
     if(el&&(/^(INPUT|TEXTAREA|SELECT|A)$/.test(el.tagName)||['btnDriveAuth','btnDriveSync','btnDriveRestore','coinBtn','finanzasBtn'].indexOf(el.id)>=0||el.hasAttribute('data-fin-auth')))return;
-    if(action&&/^(follow-|study-)/.test(action))return;
-    if(['calendar-connect','use-coin','play-task','toggle-master','commerce-use','enable-alarm','native-add','native-device-android','native-dispatch','native-cancel-request','native-cancel-armed','save-follow-plan','follow-save-plan','follow-plan-confirm','follow-confirm'].indexOf(action)>=0)return;
+    if(action&&/^(ai-|strict-|arm-strict-|study-)/.test(action))return;
+    if(['calendar-connect','use-coin','play-task','toggle-master','commerce-use','enable-alarm','native-add','native-device-android','native-dispatch','native-cancel-request','native-cancel-armed'].indexOf(action)>=0)return;
     refreshGoogleFromGesture();
   }
   document.addEventListener('click',onAppGesture,true);
@@ -8691,7 +9147,19 @@ function defaultState(){
     if(st.savedTasks!==undefined)validateSavedTasks(st.savedTasks);
     if(st.hiddenTaskSuggestions!==undefined)validateHiddenTaskSuggestions(st.hiddenTaskSuggestions);
     if(st.studySessions!==undefined)validateStudySessions(st.studySessions);
-    if(st.follow!==undefined)validateFollowState(st.follow);
+    if(st.follow!==undefined&&!isRecord(st.follow))throw new Error("Seguimiento inválido.");
+    if(st.strictAlarms!==undefined){
+      if(!isRecord(st.strictAlarms))throw new Error("Alarmas estrictas inválidas.");
+      Object.keys(st.strictAlarms).forEach(function(k){
+        var sa=st.strictAlarms[k];
+        if(!isRecord(sa)||typeof sa.ds!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(sa.ds)||typeof sa.taskId!=="string"||!/^[a-zA-Z0-9_-]{1,120}$/.test(sa.taskId)||typeof sa.time!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(sa.time)||typeof sa.label!=="string"||sa.label.length>140)
+          throw new Error("Alarma estricta inválida.");
+      });
+    }
+    if(st.strictAlarmResolved!==undefined){
+      if(!isRecord(st.strictAlarmResolved)||Object.values(st.strictAlarmResolved).some(function(v){return !Number.isFinite(v)||v<0;}))
+        throw new Error("Registro de alarmas estrictas resueltas inválido.");
+    }
     if(st.coins&&st.coins.loans!==undefined)validateLoans(st.coins.loans);
     if(st.archiveLinks!==undefined){
       if(!Array.isArray(st.archiveLinks))throw new Error("Archivo de enlaces inválido.");
@@ -8749,6 +9217,7 @@ function defaultState(){
             if (!/^[0-6]$/.test(k) || typeof item.dayTasks[k] !== "string" || item.dayTasks[k].length > 120) throw new Error("Tareas por día inválidas.");
           });
         }
+        if (item.strictAlarm !== undefined && typeof item.strictAlarm !== "boolean") throw new Error("Indicador de alarma estricta inválido.");
       });
     }
     checkItems(st.habits.concat(st.oneoff, st.routines), false); checkItems(st.projects, true);
@@ -8980,7 +9449,6 @@ function defaultState(){
   }
 
   function renderActiveTab(){
-    var picker=document.querySelector(".follow-picker");if(picker)followPickerOpen=picker.open;
     var app  = document.getElementById("app");
     if (activeTab === "finanzas") {
       var existingFin = document.getElementById("finanzasMount");
@@ -9212,10 +9680,13 @@ function defaultState(){
     if(action==="archive-clear-filters"){archiveQuery="";archiveMonth="";archiveLimit=12;document.getElementById("archiveSearch").value="";document.getElementById("evFilterMonth").value="";renderArchiveGallery();return;}
     if(action==="benefits-section"){benefitsSection=el.getAttribute("data-section")==="loan"?"loan":"welcome";activeTab="bonos";render();return;}
     if(action==="loan-repay"){repayLoan(el.getAttribute("data-loan-id"));return;}
-    if(action==="follow-toggle"){setFollowEnabled(!followState().enabled);return;}
-    if(action==="follow-propose"){openFollowPrompt(el.getAttribute("data-key"),false);return;}
-    if(action==="follow-confirm"){confirmFollowTime();return;}
-    if(action==="follow-later"){closeFollowPrompt();return;}
+    if(action==="ai-copy-prompt"){copyAiControlPrompt();return;}
+    if(action==="ai-refresh-prompt"){var pb=document.getElementById("aiControlPromptBox");if(pb)pb.value=buildAiControlPrompt();showToast("Prompt actualizado con tu estado actual.");return;}
+    if(action==="ai-preview-paste"){previewAiControlFromUI();return;}
+    if(action==="ai-apply-paste"){applyAiControlFromUI();return;}
+    if(action==="ai-clear-paste"){aiControlDraft="";aiControlPreview=null;renderActiveTab();return;}
+    if(action==="arm-strict-batch"){armAllStrictAlarmsAndroid();return;}
+    if(action==="strict-execute"){executeStrictAlarmFromBanner(el.getAttribute("data-date"),el.getAttribute("data-id"));return;}
     if (action === "commerce-buy") { if(buyRpgItem(el.getAttribute("data-rpg-buy")))renderActiveTab();return; }
     if (action === "commerce-use") { useRpgItem(el.getAttribute("data-rpg-use"));return; }
     if (action === "claim-welcome") { claimWelcomePack(Number(el.getAttribute("data-day"))); return; }
@@ -9406,27 +9877,45 @@ function defaultState(){
           state.timeLog[saveDs].autoStarts[saveId] = true;
         }
       }
+      var strictChk = document.getElementById("rstrict-" + reminderKey(saveDs, saveId).replace(/[|]/g,"_"));
+      var wantStrict = !!(strictChk && strictChk.checked);
+      var saveTask = getTasksForDate(saveDs).find(function(x){ return x.id === saveId; });
+      if (wantStrict){
+        setStrictAlarm(saveDs, saveId, timeVal, saveTask ? saveTask.text : (h ? h.text : r ? r.text : "Tarea"));
+        if (h) h.strictAlarm = true;
+        if (r) r.strictAlarm = true;
+      } else {
+        clearStrictAlarmEntry(saveDs, saveId);
+        if (h) delete h.strictAlarm;
+        if (r) delete r.strictAlarm;
+      }
       persist();
 
       openReminderPanel = null;
       renderActiveTab();
+      updateNativeTimers();
+      checkStrictAlarms();
       
       connectCalendar();
-      showToast('Horario guardado en Bitácora. Comprueba arriba su confirmación en Calendar.');
+      showToast(wantStrict ? '🔔 Alarma estricta guardada. No dejará de sonar hasta ejecutar la tarea.' : 'Horario guardado en Bitácora. Comprueba arriba su confirmación en Calendar.');
 
     } else if (action === "clear-reminder"){
+      var clearDs = el.getAttribute("data-date");
       var clearId = el.getAttribute("data-id");
-      setReminder(el.getAttribute("data-date"), clearId, null);
+      setReminder(clearDs, clearId, null);
+      clearStrictAlarmEntry(clearDs, clearId);
       
       /* Limpiar memoria permanente del hábito */
       var h = state.habits.find(function(x){ return x.id === clearId; });
-      if (h) delete h.time;
+      if (h){ delete h.time; delete h.strictAlarm; }
       var r = state.routines.find(function(x){ return x.id === clearId; });
-      if (r) delete r.time;
+      if (r){ delete r.time; delete r.strictAlarm; }
 
       persist();
       openReminderPanel = null;
       renderActiveTab();
+      updateNativeTimers();
+      checkStrictAlarms();
       showToast("Horario eliminado. Comprueba la cancelación en Calendar.");
 
     } else if (action === "export-ics"){
@@ -9736,12 +10225,15 @@ function defaultState(){
     }
   });
 
-  document.addEventListener("toggle",function(e){if(e.target.matches&&e.target.matches('.follow-picker'))followPickerOpen=e.target.open;},true);
+  document.addEventListener("toggle",function(e){if(e.target.id==="aiControlPanel")aiControlOpen=e.target.open;},true);
   document.addEventListener("input",function(e){
     if(e.target.id==="loanAmount"){
       loanAmountDraft=Number(e.target.value);var q=loanQuote(loanAmountDraft);
       document.getElementById("loanQuote").textContent=loanQuoteText(q);
       e.target.form.querySelector('button[type="submit"]').disabled=!q||loanBusy;
+    }
+    if(e.target.id==="aiControlPasteBox"){
+      aiControlDraft=e.target.value;
     }
     if(e.target.matches&&e.target.matches('form[data-action="add-task"] input[name="text"]')){
       renderTaskSuggestionsList(e.target.closest(".task-creator"));
@@ -9770,7 +10262,6 @@ function defaultState(){
       updateProjectSelection(ds, ids);
       return;
     }
-    if(e.target.getAttribute("data-action")==="follow-select"){selectFollowEntry(e.target.getAttribute("data-key"),e.target.checked);return;}
     /* Filtros de la galería de evidencia */
     if (e.target.id === "evFilterType" || e.target.id === "evFilterMonth") {
       if(galleryView==="archivo"){archiveMonth=document.getElementById("evFilterMonth").value;archiveLimit=12;}
@@ -9797,8 +10288,6 @@ function defaultState(){
   /* ===================== Eventos: submits ===================== */
   document.addEventListener("submit", function(e){
     if (!dataReady || window.isImportingBackup) { e.preventDefault(); return; }
-    var followForm=e.target.closest('[data-action="follow-save"],[data-action="follow-modal-save"]');
-    if(followForm){e.preventDefault();saveFollowPlan(followForm.getAttribute("data-key")||followPromptKey,followForm.elements.time.value,followForm.elements.duration.value);return;}
     var loanForm=e.target.closest('[data-action="loan-request"]');
     if(loanForm){e.preventDefault();requestLoan(Number(loanForm.elements.amount.value));return;}
     var archiveForm=e.target.closest('[data-action="archive-save"]');
@@ -9891,8 +10380,8 @@ function defaultState(){
         checkForRemoteUpdates();
         studyDismissed = {};
         settleStudies();
-        followPromptDue = true;
-        followTick();
+        syncRecurringStrictAlarms();
+        checkStrictAlarms();
         reconcileNativeAcrossTabs();
         maybeRefreshCalendarToken();
         queueCalendarSync();

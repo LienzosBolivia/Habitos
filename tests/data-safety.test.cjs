@@ -31,8 +31,12 @@ function openApp(){
       handleAuthClick,ensureToken,requestDriveAuthorization,restoreDriveAuthorization,expireDriveAuthorization,driveTokenValid,silentTokenRenew,saveDriveSession,loadDriveSession,fetchDrive,disconnectDrive,failDriveAuthAttempt,
     get authAttempt(){return driveAuthAttempt;},get authToken(){return driveAccessToken;},get authExpiry(){return driveTokenExpiry;},get authEmail(){return driveUserEmail;},get identityPending(){return driveIdentityPending;},
     restoreAuthForTest(){driveSessionLoaded=false;restoreDriveAuthorization();},
-    setFollowAlarm(fn){fireDeadlineAlarm=fn;},
-    followToday,followState,followKey,syncFollowDay,setFollowEnabled,selectFollowEntry,saveFollowPlan,followTick,settleFollowDays,followEntryDone,followTimeAt,startFollowEntry,collectFollowPenalties,validateFollowState,openFollowPrompt,closeFollowPrompt,confirmFollowTime,pauseTask,
+    pauseTask,
+    buildAiControlPrompt,extractJsonBlock,parseAiControlPlan,applyAiControlPlan,
+    setStrictAlarm,clearStrictAlarmEntry,hasStrictAlarm,isStrictAlarmActive,getArmedStrictAlarmIds,
+    activeOverdueStrictAlarms,resolveStrictAlarm,syncRecurringStrictAlarms,checkStrictAlarms,
+    getUnarmedStrictEntries,armAllStrictAlarmsAndroid,batchActivationUri,handleNativeBatchAck,activationUri,
+    updateLiveTimers,
     loanQuote,loanState,requestLoan,repayLoan,canRepayLoan,validateLoans,commitLoanSnapshot,
       setLoanCommit(fn){commitLoanSnapshot=fn;},
       parseDriveArchiveLink,validArchiveDate,archiveEntries,filteredArchiveEntries,saveArchiveEntry,editArchiveEntry,deleteArchiveEntry,openArchivePreview,closeArchivePreview,computeBackupRichness,
@@ -601,115 +605,6 @@ test('existing welcome weeks keep their pending duplicator without receiving it 
   const backup=await a.buildMasterBackupJSON();assert.doesNotThrow(()=>a.validateBackup(backup));
 }));
 
-async function followFixture(a,patch={}){
-  const ds=a.todayStr(),clock={now:a.followTimeAt(ds,'10:00')};a.setNow(()=>clock.now);
-  await a.seed(Object.assign({coins:{balance:20},oneoff:[{id:'f1',text:'Informe',date:ds,subtasks:[{id:'fs',text:'Revisar',done:false}]}],tracking:{status:'thinking',taskDs:ds,startTime:clock.now,sessionEndsAt:a.followTimeAt(ds,'23:59')}},patch));
-  a.setFollowEnabled(true);return {ds,clock,key:'task:f1',subKey:'sub:f1:fs',day:a.followState().days[ds]};
-}
-
-test('follow defaults to principal tasks today, opts into subtasks and preserves explicit exclusions',()=>fixture(async({a})=>{
-  const {ds,day,key,subKey}=await followFixture(a);
-  assert.equal(day.entries[key].selected,true);assert.equal(day.entries[subKey].selected,false);
-  a.selectFollowEntry(key,false);a.selectFollowEntry(subKey,true);a.syncFollowDay();assert.equal(day.entries[key].selected,false);assert.equal(day.entries[subKey].selected,true);
-  a.state.oneoff.push({id:'f2',text:'Otra',date:ds},{id:'future',text:'Mañana',date:a.addDays(ds,1)});a.syncFollowDay();assert.equal(day.entries['task:f2'].selected,true);assert.equal(day.entries['task:future'],undefined);
-}));
-
-test('follow blank duration removes previous limit and starts now without backfilling time',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);
-  a.state.timeLog[ds]={tasks:{f1:120},subtasks:{},taskLimits:{f1:600}};
-  assert.equal(a.saveFollowPlan(key,'10:01',''),true);clock.now=a.followTimeAt(ds,'10:05');a.followTick();
-  assert.equal(a.state.tracking.status,'task');assert.equal(a.state.tracking.targetLimit,null);assert.equal(a.state.tracking.startTime,clock.now);assert.equal(a.state.timeLog[ds].taskLimits.f1,undefined);
-  clock.now+=2*3600000;a.followTick();assert.equal(a.state.tracking.status,'task');assert.equal(day.entries[key].startedAt!==null,true);assert.equal(a.getStatus? a.getStatus(ds,'f1'):'pending','pending');
-}));
-
-test('follow finite duration pauses at its limit but never invents a completion or evidence',()=>fixture(async({a})=>{
-  const {ds,clock,key}=await followFixture(a);a.saveFollowPlan(key,'10:01','2');clock.now=a.followTimeAt(ds,'10:01');a.followTick();assert.equal(a.state.tracking.targetLimit,120);
-  clock.now+=120000;a.followTick();assert.equal(a.state.tracking.status,'thinking');assert.equal(a.state.log[ds]?.f1,undefined);assert.equal(await a.dbGet(ds+'_f1'),null);
-}));
-
-test('follow queues collisions and never interrupts another task or a paid break',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.state.oneoff.push({id:'f2',text:'Segunda',date:ds});a.syncFollowDay();a.saveFollowPlan(key,'10:01','');a.saveFollowPlan('task:f2','10:01','');
-  a.state.coins.breakUntil=a.followTimeAt(ds,'10:03');a.state.tracking.startTime=null;clock.now=a.followTimeAt(ds,'10:02');a.followTick();assert.equal(a.state.tracking.status,'thinking');
-  clock.now=a.followTimeAt(ds,'10:03');a.tickCoins();a.followTick();assert.equal(a.state.tracking.taskId,'f1');assert.equal(a.state.tracking.startTime,clock.now);
-  a.followTick();assert.equal(a.state.tracking.taskId,'f1');assert.equal(day.entries['task:f2'].startedAt,null);
-  a.pauseTask();a.followTick();assert.equal(a.state.tracking.taskId,'f2');
-}));
-
-test('follow emits one notification per threshold, supports confirmation and resets notices on reschedule',()=>fixture(async({a})=>{
-  const notices=[];a.setFollowAlarm((key,text)=>notices.push({key,text}));const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','');
-  for(const [time,stage] of [['10:30','30'],['10:45','15']]){
-    clock.now=a.followTimeAt(ds,time);a.followTick();a.followTick();assert.ok(day.entries[key].notices[stage]);if(stage==='30')a.confirmFollowTime();
-  }
-  assert.equal(notices.length,2);a.closeFollowPrompt();a.saveFollowPlan(key,'11:30','5');assert.deepEqual(plain(day.entries[key].notices),{});
-}));
-
-test('missing follow time is requested again on return and dismissing does not reopen every second',()=>fixture(async({w,a})=>{
-  const {clock}=await followFixture(a);a.followTick();assert.ok(w.document.getElementById('followPlanModal').classList.contains('open'));
-  a.closeFollowPrompt();clock.now+=1000;a.followTick();assert.equal(w.document.getElementById('followPlanModal').classList.contains('open'),false);
-  w.document.dispatchEvent(new w.Event('visibilitychange'));assert.equal(w.document.getElementById('followPlanModal').classList.contains('open'),true);
-}));
-
-test('five coin follow penalty is once per started principal at midnight, including disabled and removed commitments',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();a.selectFollowEntry(key,false);a.setFollowEnabled(false);
-  clock.now=a.followTimeAt(ds,'23:59');a.settleFollowDays();assert.equal(a.state.coins.balance,20);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();a.settleFollowDays();assert.equal(a.state.coins.balance,15);assert.equal(day.penalties.f1.amount,5);assert.equal(a.state.coins.ledger.filter(t=>t.kind==='follow-penalty').length,1);
-  await a.persist();const backup=await a.buildMasterBackupJSON();assert.doesNotThrow(()=>a.validateBackup(backup));await a.seed(plain(backup.state));a.settleFollowDays();assert.equal(a.state.coins.balance,15);
-}));
-
-test('follow does not fine unscheduled or fulfilled commitments',()=>fixture(async({a})=>{
-  const {ds,clock,key}=await followFixture(a);a.state.oneoff.push({id:'unstarted',text:'Sin iniciar',date:ds});a.syncFollowDay();a.saveFollowPlan(key,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();a.markDone(ds,'f1');a.followTick();
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(a.followState().days[ds].penalties).length,0);
-}));
-
-test('multiple selected subtasks and parent cost only five coins for one principal',()=>fixture(async({a})=>{
-  const {ds,clock,key,subKey,day}=await followFixture(a);a.selectFollowEntry(subKey,true);a.saveFollowPlan(subKey,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();
-  assert.ok(day.entries[key].startedAt);assert.ok(day.entries[subKey].startedAt);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,15);assert.equal(Object.keys(day.penalties).length,1);
-}));
-
-test('a completed explicitly selected subtask fulfills its commitment without requiring the unselected parent',()=>fixture(async({a})=>{
-  const {ds,clock,key,subKey}=await followFixture(a);a.selectFollowEntry(key,false);a.selectFollowEntry(subKey,true);a.saveFollowPlan(subKey,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();
-  a.state.oneoff[0].subtasks[0].done=true;a.state.oneoff[0].subtasks[0].doneAt=ds;
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,20);
-}));
-
-test('insufficient follow penalty balance carries forward and is collected from later earnings exactly once',()=>fixture(async({a})=>{
-  const {ds,clock,key}=await followFixture(a,{coins:{balance:2}});a.saveFollowPlan(key,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();
-  assert.equal(a.state.coins.balance,0);assert.equal(a.state.coins.followPenaltyDue,3);a.addCoins(2,'Trabajo',true);assert.equal(a.state.coins.balance,0);assert.equal(a.state.coins.followPenaltyDue,1);
-  a.addCoins(4,'Trabajo',true);assert.equal(a.state.coins.balance,3);assert.equal(a.state.coins.followPenaltyDue,0);
-  const c=a.state.coins;assert.equal(c.ledgerOpeningBalance+c.ledger.reduce((n,t)=>n+t.amount,0),c.balance);
-}));
-
-test('follow validates backups, including schedules, penalty receipts and pending amounts',()=>fixture(async({a})=>{
-  const {key}=await followFixture(a);a.saveFollowPlan(key,'10:10','10');const backup=await a.buildMasterBackupJSON();assert.doesNotThrow(()=>a.validateBackup(backup));
-  for(const patch of [{durationMin:-1},{time:'25:00'},{selected:'yes'},{startedAt:-1}]){const bad=plain(backup);Object.assign(bad.state.follow.days[a.followToday()].entries[key],patch);assert.throws(()=>a.validateBackup(bad),/seguimiento/);}
-  const bad=plain(backup);bad.state.coins.followPenaltyDue=-5;assert.throws(()=>a.validateBackup(bad),/Penalizaciones/);
-  const old=plain(backup);delete old.state.follow;assert.doesNotThrow(()=>a.validateBackup(old));
-}));
-
-test('unmarking a followed completion before day end makes it pending again',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();a.markDone(ds,'f1');a.followTick();assert.ok(day.entries[key].completedAt);
-  a.unmarkDone(ds,'f1');a.followTick();assert.equal(day.entries[key].completedAt,null);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,15);
-}));
-
-test('a failed follow write retains one penalty receipt and saving again does not charge twice',()=>fixture(async({a})=>{
-  const {ds,clock,key}=await followFixture(a);a.saveFollowPlan(key,'10:01','');clock.now=a.followTimeAt(ds,'10:01');a.followTick();a.pauseTask();await a.persist();
-  const storage=a.storageSet;a.setStorage(async()=>false);clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();await a.persist();assert.equal(a.state.coins.balance,15);assert.equal(a.saveFailed,true);
-  a.setStorage(storage);a.settleFollowDays();await a.persist();const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.coins.balance,15);assert.equal(saved.coins.ledger.filter(t=>t.kind==='follow-penalty').length,1);
-}));
-
-test('saving a follow plan does not consume the original reminder before any execution',()=>fixture(async({a})=>{
-  const {ds,key,clock}=await followFixture(a);a.saveFollowPlan(key,'10:01','');assert.equal(a.state.timeLog[ds]?.autoStarts?.f1,undefined);
-  a.setFollowEnabled(false);assert.equal(a.state.timeLog[ds]?.autoStarts?.f1,undefined);
-  a.setFollowEnabled(true);clock.now=a.followTimeAt(ds,'10:01');a.followTick();assert.equal(a.state.timeLog[ds].autoStarts.f1,true);
-}));
-
-test('finite follow subtasks get their own limit and pause without completing parent or child',()=>fixture(async({a})=>{
-  const {ds,clock,key,subKey}=await followFixture(a);a.selectFollowEntry(key,false);a.selectFollowEntry(subKey,true);a.saveFollowPlan(subKey,'10:01','1');clock.now=a.followTimeAt(ds,'10:01');a.followTick();
-  assert.equal(a.state.timeLog[ds].subtaskLimits.fs,60);clock.now+=60000;a.followTick();assert.equal(a.state.tracking.status,'thinking');assert.equal(a.state.oneoff[0].subtasks[0].done,false);assert.equal(a.state.log[ds]?.f1,undefined);
-}));
-
 function mockDriveGoogle(w){
   const requests=[],configs=[],revokes=[];
   w.google={accounts:{oauth2:{initTokenClient(config){configs.push(config);return {requestAccessToken(options){requests.push({config,options});}};},hasGrantedAllScopes(){return true;},revoke(token){revokes.push(token);}}}};
@@ -785,42 +680,6 @@ test('disconnecting Drive is local, revokes no Google consent and preserves phot
   a.disconnectDrive();assert.equal(mock.revokes.length,0);assert.deepEqual(plain(a.state),before);assert.ok(await a.dbGet('2026-11-17_photo'));assert.equal(a.loadDriveSession(),null);
 }));
 
-test('follow multi-selection keeps the same open picker and focused checkbox without discarding schedule drafts',()=>fixture(async({w,a})=>{
-  const {ds,key,subKey}=await followFixture(a),picker=w.document.querySelector('.follow-picker');picker.open=true;
-  const parentBox=w.document.querySelector('[data-key="task:f1"][data-action="follow-select"]'),subBox=w.document.querySelector('[data-key="sub:f1:fs"][data-action="follow-select"]');
-  const originalRow=w.document.querySelector('[data-follow-key="task:f1"]'),time=originalRow.querySelector('[name="time"]');time.value='15:30';
-  subBox.focus();subBox.checked=true;subBox.dispatchEvent(new w.Event('change',{bubbles:true}));
-  assert.equal(w.document.querySelector('.follow-picker'),picker);assert.equal(picker.open,true);assert.equal(w.document.activeElement,subBox);assert.equal(time.value,'15:30');assert.equal(w.document.querySelector('[data-follow-key="task:f1"]'),originalRow);
-  parentBox.checked=false;parentBox.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(picker.open,true);assert.equal(w.document.querySelectorAll('.follow-entry').length,1);assert.equal(a.followState().days[ds].entries[key].selected,false);
-  subBox.checked=false;subBox.dispatchEvent(new w.Event('change',{bubbles:true}));assert.equal(picker.open,true);assert.equal(w.document.querySelectorAll('.follow-entry').length,0);
-}));
-
-test('a selected scheduled follow commitment is fined if unfinished even when it never started',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'10:30','');assert.equal(day.entries[key].startedAt,null);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,15);assert.equal(Object.keys(day.penalties).length,1);
-}));
-
-test('manually starting a follow task without a saved clock time creates no penalty',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);day.entries[key].startedAt=clock.now;day.entries[key].autoStartedAt=clock.now;
-  assert.equal(day.entries[key].time,null);clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
-}));
-
-test('forty unchosen unscheduled subtasks cannot multiply a scheduled parent penalty',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.state.oneoff[0].subtasks=Array.from({length:40},(_,i)=>({id:'many_'+i,text:'Parte '+i,done:false}));a.syncFollowDay();
-  a.saveFollowPlan(key,'11:00','');assert.equal(Object.values(day.entries).filter(e=>e.subId&&e.selected).length,0);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,15);assert.equal(Object.keys(day.penalties).length,1);
-}));
-
-test('marking a programmed follow commitment completed avoids its penalty without any evidence',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','');a.markDone(ds,'f1');assert.equal(await a.dbGet(ds+'_f1'),null);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
-}));
-
-test('deselecting a scheduled follow commitment before starting cancels its day obligation',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','');a.selectFollowEntry(key,false);
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');a.settleFollowDays();assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
-}));
-
 test('an active duplicator never doubles the welcome pack but does double a work bonus',()=>fixture(async({a})=>{
   await a.seed({coins:{balance:0}});a.rpgState().inv.booster=1;assert.equal(a.useBooster(),true);await a.persist();
   assert.equal(await a.claimWelcomePack(1),true);assert.equal(a.state.coins.balance,5);assert.equal(a.state.coins.ledger.find(t=>t.kind==='welcome').amount,5);
@@ -888,15 +747,6 @@ test('Calendar schedules future dated tasks, 30 days of habits, and removes comp
   let desired=a.calendarDesired();assert.equal(Object.keys(desired).filter(k=>k.startsWith('reminder:')&&k.endsWith(':h')).length,30);
   assert.ok(desired['reminder:'+future+':once']);assert.equal(desired['reminder:'+future+':once'].body.reminders.overrides.length,2);
   a.state.log[future]={once:true};assert.equal(a.calendarDesired()['reminder:'+future+':once'],undefined);
-}));
-
-test('Calendar follow keeps only important notices and never schedules unselected subtasks',()=>fixture(async({a,w})=>{
-  const {ds,key,day}=await followFixture(a);a.saveFollowPlan(key,'11:00','15');
-  let desired=a.calendarDesired(),prefix='follow:'+ds+':'+key;
-  assert.ok(desired[prefix]);assert.equal(desired[prefix].body.reminders.overrides.length,2);
-  for(const minute of [3,2,1])assert.equal(desired[prefix+':near:'+minute],undefined);assert.ok(desired[prefix+':end']);
-  assert.ok(!Object.keys(desired).some(k=>k.includes('undefined')));
-  a.selectFollowEntry(key,false);desired=a.calendarDesired();assert.ok(!Object.keys(desired).some(k=>k.startsWith(prefix)));
 }));
 
 test('Calendar authorizes from first click, checks scope and isolates Google accounts',()=>fixture(async({a,w})=>{
@@ -1003,12 +853,6 @@ test('activation is atomically saved with its debit and retrying a failed write 
   const x=await androidFixture(a,w);a.useCoin();const p=await x.ready(),write=a.storageSet;a.setStorage(async()=>false);
   assert.equal(await x.ack(),false);assert.equal(a.state.coins.balance,4);assert.equal(JSON.parse(await a.storageGet('bitacora-app-data')).coins.balance,5);
   a.setStorage(write);assert.equal(await x.ack(),true);assert.equal(a.state.coins.balance,4);const saved=JSON.parse(await a.storageGet('bitacora-app-data'));assert.equal(saved.coins.balance,4);assert.ok(saved.nativeApplied[p.nonce]);
-}));
-
-test('automatic follow cannot count or launch without a gesture before native confirmation',()=>fixture(async({a,w})=>{
-  const ds=a.todayStr(),x=await androidFixture(a,w,{oneoff:[{id:'f1',text:'Informe',date:ds,subtasks:[]}]});a.setFollowEnabled(true);const entry=a.followState().days[ds].entries['task:f1'];entry.durationMin=5;
-  x.activation.isActive=false;assert.equal(a.startFollowEntry(ds,entry),false);await x.ready();assert.equal(x.launches.length,0);assert.equal(entry.startedAt,null);
-  x.activation.isActive=true;assert.equal(a.dispatchNativeRequest(),true);await x.ack();assert.equal(entry.startedAt,x.now);assert.equal(a.state.tracking.taskId,'f1');
 }));
 
 test('one user-driven Google renewal restores both scoped tokens after verifying the account',()=>fixture(async({a,w})=>{
@@ -1216,9 +1060,7 @@ test('daily project selection adds all active projects independently, preserving
   assert.equal(a.state.selectedProjectByDate[prior],'later');
   assert.deepEqual(taskIds(prior),['task_later']);
 
-  a.setFollowEnabled(true);
   for(const id of ['late','near','later']){
-    assert.ok(w.document.querySelector('[data-follow-key="task:task_'+id+'"]'));
     assert.ok(w.document.querySelector('[data-action="play-task"][data-id="task_'+id+'"]'));
   }
   a.markDone(ds,'task_near');
@@ -1226,7 +1068,6 @@ test('daily project selection adds all active projects independently, preserving
   assert.equal(a.state.projects.find(p=>p.id==='later').tasks[0].done,false);
   choice('near').click();
   assert.deepEqual(taskIds(ds),['task_late','task_later']);
-  assert.equal(w.document.querySelector('[data-follow-key="task:task_near"]'),null);
   assert.equal(a.state.projects.find(p=>p.id==='near').tasks[0].done,true);
   choice('near').click();
   assert.equal(a.dayStats(ds).done,1);
@@ -1392,17 +1233,6 @@ test('emergency modal runs cold shower task, validates signed contract, supports
   while(d.getElementById('emergencyConfirm').disabled)await wait();
   assert.equal(a.emergencyActive(),false);
   assert.equal(d.querySelector('[data-action="toggle-master"]').disabled,false);
-}));
-
-test('follow deadlines during emergency stay pending without execution or a new penalty',()=>fixture(async({a})=>{
-  const {ds,clock,key,day}=await followFixture(a);
-  a.saveFollowPlan(key,'11:00','20');assert.equal(await a.activateEmergency('Necesito atender una emergencia familiar ahora'),true);
-  clock.now=a.followTimeAt(ds,'11:01');a.followTick();
-  assert.equal(day.entries[key].startedAt,null);assert.equal(a.state.tracking.status,'inactive');
-  clock.now=a.followTimeAt(a.addDays(ds,1),'00:01');assert.equal(a.settleFollowDays(),false);
-  assert.equal(await a.resumeEmergency(),true);a.settleFollowDays();
-  assert.equal(a.state.coins.balance,20);assert.equal(Object.keys(day.penalties).length,0);
-  assert.equal(day.entries[key].time,'11:00');
 }));
 
 test('static HTML body has balanced div tags with no orphan closing divs',()=>{
@@ -1624,6 +1454,203 @@ test('routines and habits resolve per-day custom tasks, preserve ids/history on 
   assert.equal(a.state.routines[0].dayTasks,undefined);
   assert.equal(a.getTasksForDate('2026-12-28').find(t=>t.id===rid).text,'Gym');
 }));
+
+test('AI Control prompt includes habits, routines and pending tasks while excluding projects and evidence',()=>fixture(async({a})=>{
+  const ds=a.todayStr();
+  await a.seed({
+    coins:{balance:42},
+    habits:[{id:'h1',text:'Leer 20 min',createdAt:ds,time:'21:00',strictAlarm:true,dayTasks:{1:'Ficción'}}],
+    routines:[{id:'r1',text:'Gimnasio',days:[1,3,5],time:'07:00',dayTasks:{1:'Pecho',3:'Espalda'}}],
+    oneoff:[
+      {id:'t1',text:'Estudiar cálculo',date:ds,subtasks:[{id:'s1',text:'Derivadas',done:false}]},
+      {id:'tdone',text:'Ya terminada',date:ds}
+    ],
+    log:{[ds]:{tdone:true}},
+    projects:[{id:'p1',name:'PROYECTO_SECRETO_NO_EXPONER',tasks:[{id:'pt1',text:'Tarea privada',done:false}]}]
+  });
+  await a.dbSet(ds+'_t1',JSON.stringify({note:'EVIDENCIA_PRIVADA_NO_EXPONER'}));
+  a.setStrictAlarm(ds,'t1','15:00','Estudiar cálculo');
+
+  const prompt=a.buildAiControlPrompt();
+  assert.match(prompt,/Leer 20 min/);
+  assert.match(prompt,/Gimnasio/);
+  assert.match(prompt,/Pecho/);
+  assert.match(prompt,/Estudiar cálculo/);
+  assert.match(prompt,/strictAlarm/);
+  assert.doesNotMatch(prompt,/PROYECTO_SECRETO_NO_EXPONER/);
+  assert.doesNotMatch(prompt,/Tarea privada/);
+  assert.doesNotMatch(prompt,/EVIDENCIA_PRIVADA_NO_EXPONER/);
+  assert.doesNotMatch(prompt,/Ya terminada/);
+}));
+
+test('AI Control parser extracts JSON from prose fences and rejects invalid or empty plans',()=>fixture(async({a})=>{
+  await a.seed();
+  const ds=a.todayStr();
+  const raw=`¡Claro! Aquí tienes tu plan optimizado:\n\n\`\`\`json\n{"schema":"bitacora_ai_plan_v1","mode":"merge","date":"${ds}","note":"Plan de mañana","tasks":[{"text":"Repasar física","date":"${ds}","time":"09:30","durationMin":40,"strictAlarm":true,"subtasks":["Ejercicios 1-5"]}],"habits":[],"routines":[]}\n\`\`\`\n\nAvísame si quieres ajustar algo.`;
+  const parsed=a.parseAiControlPlan(raw);
+  assert.equal(parsed.counts.tasks,1);
+  assert.equal(parsed.counts.strict,1);
+  assert.equal(parsed.plan.tasks[0].strictAlarm,true);
+  assert.equal(parsed.plan.tasks[0].durationMin,40);
+
+  assert.throws(()=>a.parseAiControlPlan(''),/JSON/);
+  assert.throws(()=>a.parseAiControlPlan('sin json aquí'),/JSON/);
+  assert.throws(()=>a.parseAiControlPlan('{"mode":"merge","tasks":[],"habits":[],"routines":[]}'),/no contiene cambios/);
+  assert.throws(()=>a.parseAiControlPlan(`{"tasks":[{"text":"Mal horario","date":"${ds}","time":"25:99"}]}`),/Hora inválida/);
+  assert.throws(()=>a.parseAiControlPlan('{"tasks":[{"action":"delete"}]}'),/id/);
+}));
+
+test('AI Control apply modifies tasks, habits, routines and replace_day without touching projects, evidence, log or coins',()=>fixture(async({a})=>{
+  const ds=a.todayStr();
+  await a.seed({
+    coins:{balance:77},
+    habits:[{id:'h_old',text:'Meditar',createdAt:ds}],
+    routines:[{id:'r_old',text:'Correr',days:[1,3],time:'06:30'}],
+    oneoff:[
+      {id:'t_done',text:'Completada protegida',date:ds},
+      {id:'t_pending',text:'Pendiente reemplazable',date:ds},
+      {id:'t_keep',text:'Otra fecha',date:a.addDays(ds,1)}
+    ],
+    log:{[ds]:{t_done:true}},
+    projects:[{id:'p_keep',name:'Proyecto intacto',tasks:[{id:'pt_1',text:'Paso 1',done:false}]}],
+    emergencyStops:[{id:'em1',at:1000,reason:'Prueba antigua de emergencia'}]
+  });
+  await a.dbSet(ds+'_t_done',JSON.stringify({note:'Foto importante'}));
+  const beforeProjects=plain(a.state.projects);
+  const beforeLog=plain(a.state.log);
+  const beforeEm=plain(a.state.emergencyStops);
+
+  const plan={
+    mode:'replace_day',
+    date:ds,
+    tasks:[
+      {text:'Bloque profundo',date:ds,time:'10:15',durationMin:60,strictAlarm:true,subtasks:['Parte A','Parte B']}
+    ],
+    habits:[
+      {id:'h_old',text:'Meditar 15 min',time:'07:30',strictAlarm:true,dayTasks:{1:'Respiración'}},
+      {text:'Estiramiento',time:'22:00'}
+    ],
+    routines:[
+      {id:'r_old',action:'delete'},
+      {text:'Fuerza',days:[1,2,3],time:'18:00',strictAlarm:true,dayTasks:{1:'Pecho',2:'Pierna',3:'Espalda'}}
+    ]
+  };
+  const res=a.applyAiControlPlan(JSON.stringify(plan));
+  assert.equal(res.ok,true);
+  assert.equal(res.counts.tasks,1);
+  assert.equal(res.counts.habits,2);
+  assert.equal(res.counts.routines,1);
+  assert.ok(res.counts.removed>=2);
+
+  assert.ok(a.state.oneoff.find(o=>o.id==='t_done'),'completed task must survive replace_day');
+  assert.ok(a.state.oneoff.find(o=>o.id==='t_keep'),'other date task must survive replace_day');
+  assert.equal(a.state.oneoff.find(o=>o.id==='t_pending'),undefined,'pending task on target date replaced');
+  const addedTask=a.state.oneoff.find(o=>o.text==='Bloque profundo');
+  assert.ok(addedTask);
+  assert.equal(a.hasStrictAlarm(ds,addedTask.id),true);
+  assert.equal(a.state.timeLog[ds].taskLimits[addedTask.id],3600);
+  assert.equal(a.state.habits.find(h=>h.id==='h_old').strictAlarm,true);
+  assert.equal(a.state.habits.find(h=>h.id==='h_old').dayTasks['1'],'Respiración');
+  assert.equal(a.state.routines.find(r=>r.id==='r_old'),undefined);
+  assert.equal(a.state.routines.find(r=>r.text==='Fuerza').dayTasks['2'],'Pierna');
+
+  assert.deepEqual(plain(a.state.projects),beforeProjects);
+  assert.deepEqual(plain(a.state.log),beforeLog);
+  assert.deepEqual(plain(a.state.emergencyStops),beforeEm);
+  assert.equal(a.state.coins.balance,77);
+  assert.deepEqual(JSON.parse(await a.dbGet(ds+'_t_done')),{note:'Foto importante'});
+}));
+
+test('Strict alarms stay in 24h Android window, skip Phase 1 auto-start, render unclosable banner and resolve on play/done',()=>fixture(async({a,w})=>{
+  const ds=a.todayStr();
+  const at=(hh,mm)=>{const d=new Date(ds+'T'+String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':00');return d.getTime();};
+  let now=at(8,0);a.setNow(()=>now);
+  await a.seed({
+    oneoff:[{id:'st1',text:'Reunión crítica',date:ds}],
+    reminders:{[ds]:{st1:'10:00'}},
+    tracking:{status:'thinking',taskId:null,taskDs:ds,startTime:now,sessionEndsAt:at(22,0)}
+  });
+  a.setStrictAlarm(ds,'st1','10:00','Reunión crítica');
+
+  const desired=a.nativeTimerDesired();
+  const strictEntry=desired.find(e=>e.key==='strict:'+ds+':st1');
+  assert.ok(strictEntry,'strict alarm within 24h must be in nativeTimerDesired');
+  assert.equal(strictEntry.strict,true);
+  const uri=a.nativeTimerIntent(strictEntry);
+  assert.match(uri,/&strict=1/);
+
+  // Phase 1 must NOT silently auto-start a strict alarm task when time arrives.
+  now=at(10,5);
+  a.updateLiveTimers();
+  assert.equal(a.state.tracking.status,'thinking');
+  assert.equal(a.state.tracking.taskId,null);
+
+  const overdue=a.activeOverdueStrictAlarms();
+  assert.equal(overdue.length,1);
+  assert.equal(overdue[0].taskId,'st1');
+  a.checkStrictAlarms();
+  const banner=w.document.getElementById('strictAlarmBanner');
+  assert.equal(banner.hidden,false);
+  assert.ok(banner.querySelector('[data-action="strict-execute"]'));
+  assert.equal(banner.querySelectorAll('button').length,1,'strict banner must only offer Execute, never Dismiss');
+
+  // Playing the task resolves the strict alarm and hides the banner.
+  w.prompt=()=>'30';
+  a.playTask(ds,'st1',null,null);
+  assert.equal(a.hasStrictAlarm(ds,'st1'),false);
+  assert.equal(a.activeOverdueStrictAlarms().length,0);
+  assert.equal(w.document.getElementById('strictAlarmBanner').hidden,true);
+
+  // Also test resolving via markDone and piggybacked cancelIds URI formatting.
+  a.setStrictAlarm(ds,'st1','10:00','Reunión crítica');
+  a.state.nativeArmed={strictabc123:{id:'strictabc123',label:'🚨 Reunión crítica',at:at(10,0),started:at(8,0),strict:true,sourceKey:'strict:'+ds+':st1'}};
+  const armedIds=a.getArmedStrictAlarmIds(ds,'st1');
+  assert.deepEqual(plain(armedIds),['strictabc123']);
+  assert.match(a.activationUri({nonce:'run12345',seconds:60,label:'Tarea',cancelIds:armedIds}),/&cancel=strictabc123/);
+  a.markDone(ds,'st1');
+  assert.equal(a.hasStrictAlarm(ds,'st1'),false);
+}));
+
+test('Android batch activation URI and batch ack populate state.nativeArmed, and backup validator accepts strict alarms and legacy follow',()=>fixture(async({a})=>{
+  const ds=a.todayStr();
+  const now=a.nowMs();
+  await a.seed({oneoff:[{id:'b1',text:'Alarma A',date:ds},{id:'b2',text:'Alarma B',date:ds}]});
+  const items=[
+    {id:'batchid00001',seconds:600,label:'Alarma A',strict:true},
+    {id:'batchid00002',seconds:1200,label:'Alarma B',strict:true}
+  ];
+  const uri=a.batchActivationUri(items);
+  assert.match(uri,/^intent:\/\/timer\?op=batch&items=/);
+  assert.match(uri,/package=com\.lienzosbolivia\.bitacoraalarms/);
+
+  const ackPayload=[
+    {id:'batchid00001',started:now,ends:now+600000,strict:true},
+    {id:'batchid00002',started:now,ends:now+1200000,strict:true}
+  ];
+  const encoded=Buffer.from(JSON.stringify(ackPayload),'utf8').toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  a.handleNativeBatchAck(encoded);
+  assert.equal(a.state.nativeArmed.batchid00001.strict,true);
+  assert.equal(a.state.nativeArmed.batchid00002.strict,true);
+
+  a.setStrictAlarm(ds,'b1','14:00','Alarma A');
+  a.state.habits.push({id:'hb1',text:'Agua',createdAt:ds,time:'08:00',strictAlarm:true});
+  const backup=await a.buildMasterBackupJSON();
+  assert.doesNotThrow(()=>a.validateBackup(backup));
+
+  // Legacy backups containing `follow` must still validate cleanly.
+  const legacy=plain(backup);
+  legacy.state.follow={enabled:false,days:{}};
+  assert.doesNotThrow(()=>a.validateBackup(legacy));
+
+  // Invalid strict alarm fields must fail validation.
+  const badStrict=plain(backup);
+  badStrict.state.strictAlarms[ds+'|b1'].time='99:00';
+  assert.throws(()=>a.validateBackup(badStrict),/Alarma estricta/);
+  const badFlag=plain(backup);
+  badFlag.state.habits[0].strictAlarm='yes';
+  assert.throws(()=>a.validateBackup(badFlag),/alarma estricta/);
+}));
+
 
 
 

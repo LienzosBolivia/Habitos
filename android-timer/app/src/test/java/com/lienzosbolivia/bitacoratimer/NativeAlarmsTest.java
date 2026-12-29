@@ -71,4 +71,19 @@ public class NativeAlarmsTest {
         new AlarmReceiver().onReceive(context,NativeAlarms.cleanupIntent(context));assertEquals(2,Shadows.shadowOf(manager).getScheduledAlarms().size());
         assertNotEquals(NativeAlarms.cleanupPending(context),NativeAlarms.pending(context,first));
     }
+    @Test public void strictAlarmIgnoresNonForcedStopAndStopsOnlyOnForceCancel()throws Exception{
+        JSONObject v=NativeAlarms.arm(context,first,180,"Estudiar física",true);
+        assertTrue(v.optBoolean("strict"));
+        org.robolectric.android.controller.ServiceController<AlarmSoundService> controller=Robolectric.buildService(AlarmSoundService.class).create();
+        AlarmSoundService service=controller.get();
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).putExtra("id",first),0,1);
+        android.app.Notification n=Shadows.shadowOf(service).getLastForegroundNotification();
+        assertNotNull(n);
+        assertEquals("▶ Abrir Bitácora",String.valueOf(n.actions[0].title));
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).setAction("stop").putExtra("id",first),0,2);
+        assertFalse(Shadows.shadowOf(service).isForegroundStopped());
+        service.onStartCommand(new android.content.Intent(context,AlarmSoundService.class).setAction("stop").putExtra("id",first).putExtra("force",true),0,3);
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf());
+        controller.destroy();
+    }
 }

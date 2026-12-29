@@ -16,6 +16,9 @@ public final class MainActivity extends Activity {
     private int seconds;
     private boolean askedExact = false, askedNotifications = false, handled = false;
     private boolean isNotifSetupView = false;
+    private boolean strict = false;
+    private String cancelIdsParam = null;
+    private String batchItemsParam = null;
     private TextView message;
 
     @Override public void onCreate(Bundle b) { super.onCreate(b); load(getIntent()); }
@@ -27,6 +30,9 @@ public final class MainActivity extends Activity {
         askedExact = false;
         askedNotifications = false;
         isNotifSetupView = false;
+        strict = false;
+        cancelIdsParam = null;
+        batchItemsParam = null;
         id = null;
         seconds = -1;
 
@@ -49,18 +55,22 @@ public final class MainActivity extends Activity {
         scroll.addView(box);
         setContentView(scroll);
 
+        String op = u == null ? "status" : u.getQueryParameter("op");
         try {
             if (u != null && "bitacora-alarm".equals(scheme) && "timer".equals(host)) {
                 id = u.getQueryParameter("id");
                 label = u.getQueryParameter("label");
                 String s = u.getQueryParameter("seconds");
                 seconds = s == null ? -1 : Integer.parseInt(s);
+                String st = u.getQueryParameter("strict");
+                strict = "1".equals(st) || "true".equalsIgnoreCase(st);
+                cancelIdsParam = u.getQueryParameter("cancel");
+                if ("batch".equals(op)) batchItemsParam = u.getQueryParameter("items");
             }
         } catch (RuntimeException ignored) {}
 
         if (label == null || label.trim().isEmpty()) label = "Temporizador";
         if (label.length() > 120) label = label.substring(0, 120);
-        String op = u == null ? "status" : u.getQueryParameter("op");
 
         if ("cancel".equals(op) && TimerRequest.validId(id)) {
             NativeAlarms.cancel(this, id);
@@ -69,25 +79,35 @@ public final class MainActivity extends Activity {
             return;
         }
 
-        if (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400 || "status".equals(op)) {
+        if ("batch".equals(op) && batchItemsParam != null && !batchItemsParam.trim().isEmpty()) {
+            message.setText("Activando alarmas estrictas…");
+        } else if (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400 || "status".equals(op)) {
             handled = true;
             isNotifSetupView = true;
             message.setText("Temporizadores");
             for (JSONObject v : NativeAlarms.all(this)) {
                 String key = v.optString("id");
                 long end = v.optLong("end");
+                boolean isStrict = v.optBoolean("strict", false);
                 if (end > 0 && end < System.currentTimeMillis() - 86400000L) continue;
                 TextView t = new TextView(this);
-                t.setText(v.optString("label") + " · " + (end == 0 ? "Sin límite" : new java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(end))));
+                t.setText((isStrict ? "🚨 " : "") + v.optString("label") + " · " + (end == 0 ? "Sin límite" : new java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(new Date(end))));
                 box.addView(t);
-                Button cancel = new Button(this);
-                cancel.setText("Cancelar");
-                cancel.setOnClickListener(view -> {
-                    NativeAlarms.cancel(this, key);
-                    cancel.setEnabled(false);
-                    back("alarm-cancelled=" + key);
-                });
-                box.addView(cancel);
+                if (isStrict) {
+                    Button openBtn = new Button(this);
+                    openBtn.setText("▶ Abrir Bitácora para ejecutar");
+                    openBtn.setOnClickListener(view -> back(""));
+                    box.addView(openBtn);
+                } else {
+                    Button cancel = new Button(this);
+                    cancel.setText("Cancelar");
+                    cancel.setOnClickListener(view -> {
+                        NativeAlarms.cancel(this, key);
+                        cancel.setEnabled(false);
+                        back("alarm-cancelled=" + key);
+                    });
+                    box.addView(cancel);
+                }
             }
             addNotificationsSection(box);
         } else {
@@ -235,10 +255,11 @@ public final class MainActivity extends Activity {
     }
 
     private void activate() {
-        if (handled || !TimerRequest.validId(id) || seconds < 0 || seconds > 86400) return;
-        if (seconds > 0) {
+        boolean isBatch = batchItemsParam != null && !batchItemsParam.trim().isEmpty();
+        if (handled || (!isBatch && (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400))) return;
+        if (isBatch || seconds > 0) {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                message.setText("Permite notificaciones para poder detener y ver las alarmas.");
+                message.setText("Permite notificaciones para poder ver y gestionar las alarmas.");
                 if (!askedNotifications) { askedNotifications = true; requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 20); }
                 return;
             }
@@ -255,7 +276,44 @@ public final class MainActivity extends Activity {
         }
         try {
             NativeAlarms.channel(this);
-            JSONObject v = NativeAlarms.arm(this, id, seconds, label);
+            if (isBatch) {
+                byte[] decoded = android.util.Base64.decode(batchItemsParam, android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
+                JSONArray items = new JSONArray(new String(decoded, java.nio.charset.StandardCharsets.UTF_8));
+                JSONArray acks = new JSONArray();
+                int count = Math.min(items.length(), 40);
+                for (int idx = 0; idx < count; idx++) {
+                    JSONObject item = items.optJSONObject(idx);
+                    if (item == null) continue;
+                    String itemId = item.optString("id", "");
+                    int itemSeconds = item.optInt("seconds", -1);
+                    String itemLabel = item.optString("label", "Alarma estricta");
+                    if (itemLabel.length() > 120) itemLabel = itemLabel.substring(0, 120);
+                    boolean itemStrict = item.optBoolean("strict", true);
+                    if (!TimerRequest.validId(itemId) || itemSeconds < 1 || itemSeconds > 86400) continue;
+                    JSONObject armed = NativeAlarms.arm(this, itemId, itemSeconds, itemLabel, itemStrict);
+                    acks.put(new JSONObject()
+                        .put("id", itemId)
+                        .put("started", armed.getLong("start"))
+                        .put("ends", armed.getLong("end"))
+                        .put("strict", itemStrict));
+                }
+                String encoded = android.util.Base64.encodeToString(
+                    acks.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING
+                );
+                handled = true;
+                back("alarm-batch-ack=" + encoded);
+                return;
+            }
+            JSONObject v = NativeAlarms.arm(this, id, seconds, label, strict);
+            if (cancelIdsParam != null && !cancelIdsParam.trim().isEmpty()) {
+                for (String cid : cancelIdsParam.split(",")) {
+                    String cleanCid = cid.trim();
+                    if (TimerRequest.validId(cleanCid) && !cleanCid.equals(id)) {
+                        try { NativeAlarms.cancel(this, cleanCid); } catch (RuntimeException ignored) {}
+                    }
+                }
+            }
             handled = true;
             back("alarm-ack=" + id + "&started=" + v.getLong("start") + "&ends=" + v.getLong("end"));
         } catch (Exception e) {

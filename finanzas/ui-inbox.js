@@ -122,7 +122,7 @@ export function renderInboxView(container, ctx) {
       ${discoveredGroups.length > 0 ? renderDiscoveryChecklist(discoveredGroups) : ''}
 
       <div class="fin-card" style="margin-top:${discoveredGroups.length > 0 ? '14px' : '0'};">
-        <h3 class="fin-sec-title">Paso 1: Conecta la app Android (Bitácora · Alarmas y Finanzas v2.2.0)</h3>
+        <h3 class="fin-sec-title">Paso 1: Conecta la app Android (Bitácora · Alarmas y Finanzas v2.3.0)</h3>
         <p class="fin-sec-desc">La app lee en segundo plano las notificaciones de tus bancos móviles (BNB, GanaMóvil, BMSC, Bisa, Unión, Yape, etc.) y te las envía aquí sin perder ninguna.</p>
         <div class="fin-session-box">
           <div class="fin-session-row">
@@ -139,7 +139,7 @@ export function renderInboxView(container, ctx) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-primary" id="fin-onboard-sync" data-fin-auth="1">📲 Traer notificaciones del celular</button>
           <button type="button" class="fin-btn fin-btn-secondary" id="fin-onboard-setup" data-fin-auth="1">Activar permiso en Android</button>
-          <a class="fin-btn fin-btn-secondary" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar app Android v2.2.0</a>
+          <a class="fin-btn fin-btn-secondary" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar app Android v2.3.0</a>
         </div>
         <p class="fin-hint" style="margin-top:10px;">
           Si quieres probar una notificación real antes de esperar a que llegue una compra, abre la app Android y pulsa <strong>"Probar notificación de ejemplo (BNB)"</strong>.

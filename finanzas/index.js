@@ -159,7 +159,7 @@ function renderAll() {
           <span>${escapeHtml(badge.label)}</span>
         </button>
         <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-hdr-sync" data-fin-auth="1">📲 Traer notif.</button>
-        <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.2.0.apk" title="Descargar o actualizar la app Android v2.2.0">⬇ App v2.2.0</a>
+        <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.3.0.apk" title="Descargar o actualizar la app Android v2.3.0">⬇ App v2.3.0</a>
         <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-hdr-cash">+ Efectivo</button>
       </div>
     </header>

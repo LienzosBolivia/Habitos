@@ -568,7 +568,7 @@ export function renderSettingsView(container, ctx) {
   container.innerHTML = `
     <div class="fin-settings-stack">
       <section class="fin-card">
-        <h2 class="fin-sec-title">1. Lector Android en segundo plano (v2.2.0)</h2>
+        <h2 class="fin-sec-title">1. Lector Android en segundo plano (v2.3.0)</h2>
         <p class="fin-sec-desc">La app <strong>Bitácora · Alarmas y Finanzas</strong> escucha las notificaciones de tus bancos móviles en segundo plano y las envía aquí sin perder ninguna.</p>
         <div class="fin-session-box">
           <div class="fin-session-row">
@@ -589,7 +589,7 @@ export function renderSettingsView(container, ctx) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-set-pull" data-fin-auth="1">📲 Traer notificaciones del celular</button>
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-set-setup" data-fin-auth="1">Activar permiso / elegir apps</button>
-          <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.2.0.apk">⬇ Descargar APK v2.2.0</a>
+          <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar APK v2.3.0</a>
         </div>
       </section>
 

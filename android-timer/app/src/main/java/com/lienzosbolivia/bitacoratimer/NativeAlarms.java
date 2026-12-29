@@ -42,14 +42,17 @@ final class NativeAlarms {
         m.setAlarmClock(new AlarmManager.AlarmClockInfo(end,show(c,record.optString("id"))),pending(c,record.optString("id")));
     }
     static JSONObject arm(Context c,String id,int seconds,String label)throws Exception{
+        return arm(c,id,seconds,label,false);
+    }
+    static JSONObject arm(Context c,String id,int seconds,String label,boolean strict)throws Exception{
         if(!TimerRequest.validId(id)||seconds<0||seconds>86400)throw new IllegalArgumentException("Temporizador inválido");
         JSONObject old=read(c,id);if(old.has("id")&&old.optBoolean("armed"))return old;
         long start=old.has("id")?old.getLong("start"):System.currentTimeMillis();
-        JSONObject v=new JSONObject().put("id",id).put("start",start).put("end",seconds==0?0:start+seconds*1000L).put("label",label).put("armed",false);
+        JSONObject v=new JSONObject().put("id",id).put("start",start).put("end",seconds==0?0:start+seconds*1000L).put("label",label).put("strict",strict).put("armed",false);
         if(!prefs(c).edit().putString(id,v.toString()).commit())throw new Exception("No se pudo guardar el temporizador.");
         try{register(c,v);v.put("armed",true);if(!prefs(c).edit().putString(id,v.toString()).commit())throw new Exception("No se pudo confirmar el guardado.");}
         catch(Exception e){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();throw e;}
         return v;
     }
-    static void cancel(Context c,String id){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id,7102);c.startService(new Intent(c,AlarmSoundService.class).setAction("stop").putExtra("id",id));}
+    static void cancel(Context c,String id){((AlarmManager)c.getSystemService(Context.ALARM_SERVICE)).cancel(pending(c,id));prefs(c).edit().remove(id).commit();((NotificationManager)c.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(id,7102);c.startService(new Intent(c,AlarmSoundService.class).setAction("stop").putExtra("id",id).putExtra("force",true));}
 }

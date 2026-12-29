@@ -14,8 +14,8 @@ const instrumented = source.replace('  /* ===================== Arranque =======
     handleAuthClick,ensureToken,requestDriveAuthorization,restoreDriveAuthorization,expireDriveAuthorization,driveTokenValid,silentTokenRenew,saveDriveSession,loadDriveSession,fetchDrive,disconnectDrive,failDriveAuthAttempt,
     get authAttempt(){return driveAuthAttempt;},get authToken(){return driveAccessToken;},get authExpiry(){return driveTokenExpiry;},get authEmail(){return driveUserEmail;},get identityPending(){return driveIdentityPending;},
     restoreAuthForTest(){driveSessionLoaded=false;restoreDriveAuthorization();},
-    setFollowAlarm(fn){fireDeadlineAlarm=fn;},
-    followToday,followState,followKey,syncFollowDay,setFollowEnabled,selectFollowEntry,saveFollowPlan,followTick,settleFollowDays,followEntryDone,followTimeAt,startFollowEntry,collectFollowPenalties,validateFollowState,openFollowPrompt,closeFollowPrompt,confirmFollowTime,pauseTask,
+    pauseTask,
+    buildAiControlPrompt,parseAiControlPlan,applyAiControlPlan,checkStrictAlarms,activeOverdueStrictAlarms,armAllStrictAlarmsAndroid,setStrictAlarm,hasStrictAlarm,
     loanQuote,loanState,requestLoan,repayLoan,canRepayLoan,validateLoans,
     setLoanCommit(fn){commitLoanSnapshot=fn;},
     parseDriveArchiveLink,validArchiveDate,archiveEntries,filteredArchiveEntries,saveArchiveEntry,editArchiveEntry,deleteArchiveEntry,openArchivePreview,closeArchivePreview,computeBackupRichness,
@@ -453,50 +453,6 @@ test('first welcome pack gives a duplicator immediately and shield costs five co
   await page.locator('[data-rpg-buy="shield"]').click();assert.equal(await page.evaluate(()=>appTest.state.coins.balance),0);assert.equal(await page.evaluate(()=>appTest.rpgState().inv.shield),1);
 }));
 
-async function seedFollowPage(page){
-  await page.evaluate(async()=>{
-    const ds=appTest.todayStr();window.followClock=appTest.followTimeAt(ds,'10:00');appTest.setNow(()=>window.followClock);
-    await appTest.seed({coins:{balance:20},oneoff:[{id:'ft',text:'Informe de prueba',date:ds,subtasks:[{id:'fsub',text:'Revisión final',done:false}]}],tracking:{status:'thinking',taskDs:ds,startTime:window.followClock,sessionEndsAt:appTest.followTimeAt(ds,'23:59')}});
-  });
-  await page.locator('[data-action="follow-toggle"]').click();await page.locator('#followPlanModal.open').waitFor();await page.locator('[data-action="follow-later"]').click();
-}
-
-test('follow mobile checklist opts into subtasks, schedules an indefinite run and persists',async()=>withPage(async page=>{
-  await seedFollowPage(page);await page.locator('.follow-picker summary').click();
-  assert.equal(await page.locator('[data-action="follow-select"][data-key="task:ft"]').isChecked(),true);assert.equal(await page.locator('[data-action="follow-select"][data-key="sub:ft:fsub"]').isChecked(),false);
-  await page.locator('[data-action="follow-select"][data-key="task:ft"]').uncheck();
-  assert.equal(await page.locator('.follow-picker').evaluate(el=>el.open),true);await page.locator('[data-action="follow-select"][data-key="sub:ft:fsub"]').check();
-  const form=page.locator('[data-action="follow-save"][data-key="sub:ft:fsub"]');await form.locator('[name="time"]').fill('10:01');await form.locator('button[type="submit"]').click();
-  assert.match(await page.locator('.follow-entry').innerText(),/sin límite/);
-  await page.evaluate(()=>{window.followClock=appTest.followTimeAt(appTest.todayStr(),'10:01');appTest.followTick();});
-  assert.equal(await page.evaluate(()=>appTest.state.tracking.subtaskId),'fsub');assert.equal(await page.evaluate(()=>appTest.state.tracking.targetLimit),null);
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await page.setViewportSize({width:320,height:780});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-  await page.evaluate(()=>appTest.persist());await page.reload();await page.evaluate(()=>{window.followClock=appTest.followTimeAt(appTest.todayStr(),'10:02');appTest.setNow(()=>window.followClock);appTest.init();});await page.waitForFunction(()=>appTest.ready);
-  assert.equal(await page.evaluate(()=>appTest.followState().days[appTest.followToday()].entries['sub:ft:fsub'].selected),true);
-  assert.equal(await page.evaluate(()=>appTest.followState().days[appTest.followToday()].entries['task:ft'].selected),false);
-}));
-
-test('follow asks for confirmation at 30 minutes and accepts an edited time before the 15 minute notice',async()=>withPage(async page=>{
-  await seedFollowPage(page);
-  const form=page.locator('[data-action="follow-save"][data-key="task:ft"]');await form.locator('[name="time"]').fill('11:00');await form.locator('[name="duration"]').fill('20');await form.locator('button[type="submit"]').click();
-  await page.evaluate(()=>{window.followNotifications=[];appTest.setFollowAlarm((id,message)=>window.followNotifications.push({id,message}));window.followClock=appTest.followTimeAt(appTest.todayStr(),'10:30');appTest.followTick();});
-  await page.locator('#followPlanModal.open').waitFor();assert.match(await page.locator('#followPlanTitle').innerText(),/ejecutará/);
-  await page.locator('#followPlanTime').fill('11:15');await page.locator('[data-action="follow-modal-save"] button[type="submit"]').click();
-  assert.equal(await page.evaluate(()=>appTest.followState().days[appTest.followToday()].entries['task:ft'].time),'11:15');
-  await page.evaluate(()=>{window.followClock=appTest.followTimeAt(appTest.todayStr(),'11:00');appTest.followTick();appTest.followTick();});
-  assert.equal(await page.evaluate(()=>window.followNotifications.filter(n=>n.message.includes('Faltan 15')).length),1);
-}));
-
-test('follow closes a paused commitment once and displays its five coin penalty in the ledger',async()=>withPage(async page=>{
-  await seedFollowPage(page);
-  await page.evaluate(()=>{
-    const ds=appTest.followToday();appTest.saveFollowPlan('task:ft','10:01','');window.followClock=appTest.followTimeAt(ds,'10:01');appTest.followTick();appTest.pauseTask();appTest.setFollowEnabled(false);window.followClock=appTest.followTimeAt(appTest.addDays(ds,1),'00:01');appTest.settleFollowDays();appTest.settleFollowDays();
-  });
-  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),15);
-  await page.locator('[data-tab="evidencias"]').click();await page.locator('[data-view="monedas"]').click();await page.waitForFunction(()=>document.querySelector('#evGalleryContainer').textContent.includes('penalización 5'));
-  assert.equal(await page.evaluate(()=>appTest.state.coins.ledger.filter(t=>t.kind==='follow-penalty').length),1);
-}));
-
 async function installBrowserGoogleMock(page,context){
   await context.route('https://www.googleapis.com/oauth2/v3/userinfo',route=>route.fulfill({contentType:'application/json',body:JSON.stringify({email:'player@example.test'})}));
   await page.evaluate(()=>{
@@ -544,30 +500,6 @@ test('Drive authorization persists across reload without opening another consent
   await page.locator('[data-tab="estadisticas"]').click();await page.locator('#btnDriveAuth').click();await page.evaluate(()=>window.googleConfigs[0].callback({access_token:'reload-token',expires_in:3600}));await page.waitForFunction(()=>!appTest.identityPending);
   await page.reload();await installBrowserGoogleMock(page,context);await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);await page.locator('[data-tab="estadisticas"]').click();
   assert.equal(await page.evaluate(()=>appTest.authToken),'reload-token');assert.equal(await page.evaluate(()=>window.googleRequests.length),0);assert.match(await page.locator('#driveAuthLabel').innerText(),/Conectado/);
-}));
-
-test('follow picker supports repeated selections without closing, replacing checkboxes or jumping scroll',async()=>withPage(async page=>{
-  await seedFollowPage(page);await page.evaluate(()=>{appTest.state.oneoff[0].subtasks=Array.from({length:40},(_,i)=>({id:'part_'+i,text:'Subtarea '+i,done:false}));appTest.syncFollowDay();appTest.render();});
-  await page.locator('.follow-picker summary').click();
-  const box=page.locator('[data-action="follow-select"][data-key="sub:ft:part_20"]');await box.scrollIntoViewIfNeeded();
-  await page.evaluate(()=>{window.keptPicker=document.querySelector('.follow-picker');window.keptCheckbox=document.querySelector('[data-key="sub:ft:part_20"]');window.oldScroll=scrollY;});
-  await box.check();
-  assert.equal(await page.evaluate(()=>document.querySelector('.follow-picker')===window.keptPicker),true);assert.equal(await page.evaluate(()=>document.querySelector('[data-key="sub:ft:part_20"]')===window.keptCheckbox),true);
-  assert.equal(await page.locator('.follow-picker').evaluate(el=>el.open),true);assert.ok(await page.evaluate(()=>Math.abs(scrollY-window.oldScroll)<3));
-  await page.locator('[data-action="follow-select"][data-key="sub:ft:part_21"]').check();await box.uncheck();assert.equal(await page.locator('.follow-picker').evaluate(el=>el.open),true);
-  assert.equal(await page.locator('[data-action="follow-select"][data-key="sub:ft:part_21"]').isChecked(),true);
-  const parent=page.locator('[data-follow-key="task:ft"] [name="time"]');await parent.fill('15:30');
-  await page.locator('[data-action="follow-select"][data-key="sub:ft:part_22"]').check();assert.equal(await parent.inputValue(),'15:30');
-}));
-
-test('scheduled parent with forty subtasks costs five once, while a completion needs no evidence to avoid it',async()=>withPage(async page=>{
-  await seedFollowPage(page);await page.evaluate(()=>{
-    const ds=appTest.followToday();appTest.state.oneoff[0].subtasks=Array.from({length:40},(_,i)=>({id:'bulk_'+i,text:'Paso '+i,done:false}));appTest.syncFollowDay();appTest.saveFollowPlan('task:ft','11:00','');
-    window.followClock=appTest.followTimeAt(appTest.addDays(ds,1),'00:01');appTest.settleFollowDays();
-  });
-  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),15);assert.equal(await page.evaluate(()=>appTest.state.coins.ledger.filter(t=>t.kind==='follow-penalty').length),1);
-  await seedFollowPage(page);await page.evaluate(()=>{const ds=appTest.followToday();appTest.saveFollowPlan('task:ft','11:00','');appTest.markDone(ds,'ft');window.followClock=appTest.followTimeAt(appTest.addDays(ds,1),'00:01');appTest.settleFollowDays();});
-  assert.equal(await page.evaluate(()=>appTest.state.coins.balance),20);assert.equal(await page.evaluate(()=>appTest.dbGet(appTest.todayStr()+'_ft')),null);
 }));
 
 test('Calendar keeps distant sessions while short breaks offer a real Clock handoff and manual alternative',async()=>withPage(async(page,context)=>{
@@ -878,4 +810,94 @@ test('mobile routines and habits support per-day custom tasks, inline edit, Hoy 
   assert.match(await page.locator('.routine-item').first().innerText(),/V · Cardio/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
+
+test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers unclosable strict alarm banner and persists on mobile',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{
+    const ds=appTest.todayStr();
+    const at=(hh,mm)=>new Date(ds+'T'+String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':00').getTime();
+    window.aiClock=at(9,0);
+    appTest.setNow(()=>window.aiClock);
+    await appTest.seed({
+      coins:{balance:50},
+      projects:[{id:'p_secret',name:'PROYECTO_PRIVADO_UI',tasks:[{id:'pt1',text:'No exponer',done:false}]}],
+      tracking:{status:'thinking',taskDs:ds,startTime:window.aiClock,sessionEndsAt:at(22,0)}
+    });
+    await appTest.dbSet(ds+'_ev_keep',JSON.stringify({note:'EVIDENCIA_INTACTA'}));
+  });
+
+  // Seguimiento UI is completely gone and Control por IA panel is present in Hoy.
+  assert.equal(await page.locator('#followPlanModal').count(),0);
+  assert.equal(await page.locator('.follow-picker').count(),0);
+  assert.equal(await page.locator('#aiControlPanel').count(),1);
+
+  // Open Control por IA and check prompt box excludes project data.
+  await page.locator('#aiControlPanel > summary').click();
+  const promptText=await page.locator('#aiControlPromptBox').inputValue();
+  assert.match(promptText,/bitacora_ai_plan_v1/);
+  assert.match(promptText,/strictAlarm/);
+  assert.doesNotMatch(promptText,/PROYECTO_PRIVADO_UI/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  // Paste realistic LLM response with prose + ```json``` fence.
+  const ds=await page.evaluate(()=>appTest.todayStr());
+  const llmReply=`Aquí está tu organización de hoy:\n\`\`\`json\n{\n  "schema": "bitacora_ai_plan_v1",\n  "mode": "merge",\n  "date": "${ds}",\n  "note": "Enfoque mañana",\n  "tasks": [{ "text": "Resolver guía IA", "date": "${ds}", "time": "10:15", "durationMin": 30, "strictAlarm": true }],\n  "habits": [{ "text": "Agua al despertar", "time": "07:00" }],\n  "routines": [{ "text": "Gym IA", "days": [1, 2, 3], "time": "18:00", "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" } }]\n}\n\`\`\`\n¡Éxito!`;
+
+  await page.locator('#aiControlPasteBox').fill(llmReply);
+  await page.locator('[data-action="ai-preview-paste"]').click();
+  assert.match(await page.locator('.ai-control-feedback.is-preview').innerText(),/Resolver guía IA/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  await page.locator('[data-action="ai-apply-paste"]').click();
+  const afterApply=await page.evaluate(async(day)=>{
+    const t=appTest.state.oneoff.find(o=>o.text==='Resolver guía IA');
+    const h=appTest.state.habits.find(x=>x.text==='Agua al despertar');
+    const r=appTest.state.routines.find(x=>x.text==='Gym IA');
+    return {
+      hasTask:!!t,
+      strict:t?appTest.hasStrictAlarm(day,t.id):false,
+      hasHabit:!!h,
+      dayTask2:r&&r.dayTasks?r.dayTasks['2']:null,
+      projectName:appTest.state.projects[0]?.name,
+      coins:appTest.state.coins.balance,
+      evidence:await appTest.dbGet(day+'_ev_keep')
+    };
+  },ds);
+  assert.equal(afterApply.hasTask,true);
+  assert.equal(afterApply.strict,true);
+  assert.equal(afterApply.hasHabit,true);
+  assert.equal(afterApply.dayTask2,'Pierna');
+  assert.equal(afterApply.projectName,'PROYECTO_PRIVADO_UI');
+  assert.equal(afterApply.coins,50);
+  assert.match(afterApply.evidence,/EVIDENCIA_INTACTA/);
+
+  // Advance clock past 10:15 -> unclosable #strictAlarmBanner appears.
+  await page.evaluate(()=>{
+    const day=appTest.todayStr();
+    window.aiClock=new Date(day+'T10:16:00').getTime();
+    appTest.checkStrictAlarms();
+  });
+  assert.equal(await page.locator('#strictAlarmBanner').isVisible(),true);
+  assert.match(await page.locator('#strictAlarmBanner').innerText(),/Resolver guía IA/);
+  assert.equal(await page.locator('#strictAlarmBanner button').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  await page.setViewportSize({width:320,height:780});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  // Clicking Execute starts the task and hides the strict alarm banner.
+  await page.locator('#strictAlarmBanner [data-action="strict-execute"]').click();
+  assert.equal(await page.evaluate(()=>appTest.state.tracking.status),'task');
+  assert.equal(await page.locator('#strictAlarmBanner').isHidden(),true);
+
+  // Verify persistence across reload.
+  await page.evaluate(()=>appTest.persist());
+  await page.reload();
+  await page.waitForFunction(()=>window.appTest);
+  await page.evaluate(()=>appTest.init());
+  await page.waitForFunction(()=>appTest.ready);
+  assert.match(await page.locator('.task-list').innerText(),/Resolver guía IA/);
+  assert.equal(await page.locator('#aiControlPanel').count(),1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+}));
+
 

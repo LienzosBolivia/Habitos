@@ -3,7 +3,7 @@
  * en segundo plano de la app Android (`com.lienzosbolivia.bitacoraalarms` v2.2.0).
  */
 
-export const APK_URL = 'https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.2.0/bitacora-alarmas-2.2.0.apk';
+export const APK_URL = 'https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.3.0/bitacora-alarmas-2.3.0.apk';
 
 export function buildAndroidSyncUri(ackIds = [], limit = 25) {
   const safeAck = Array.isArray(ackIds)
