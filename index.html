@@ -6944,6 +6944,15 @@ function defaultState(){
       return count;
     }
 
+    function recurringSubtasksSnap(item){
+      var subs = (item.subtasks || []).filter(function(s){
+        return !s.archivedAt || today < s.archivedAt;
+      }).map(function(s){
+        return { id: s.id, text: s.text };
+      });
+      return subs;
+    }
+
     var habitsList = (state.habits || []).filter(function(h){ return !h.archivedAt; }).slice(0, 60);
     var habitsSnap = habitsList.map(function(h){
       var o = { id: h.id, text: h.text };
@@ -6951,6 +6960,8 @@ function defaultState(){
       if (h.strictAlarm) o.strictAlarm = true;
       if (h.dayTasks) o.dayTasks = h.dayTasks;
       if (h.isPaused) o.paused = true;
+      var hSubs = recurringSubtasksSnap(h);
+      if (hSubs.length) o.subtasks = hSubs;
       o.doneLast15d = countDoneInWindow(h.id);
       return o;
     });
@@ -6962,6 +6973,8 @@ function defaultState(){
       if (r.strictAlarm) o.strictAlarm = true;
       if (r.dayTasks) o.dayTasks = r.dayTasks;
       if (r.isPaused) o.paused = true;
+      var rSubs = recurringSubtasksSnap(r);
+      if (rSubs.length) o.subtasks = rSubs;
       o.doneLast15d = countDoneInWindow(r.id);
       return o;
     });
@@ -6988,7 +7001,12 @@ function defaultState(){
       var workedSec = tl && tl.tasks && tl.tasks[t.id];
       if (workedSec >= 60) o.workedMin = Math.round(workedSec / 60);
       if (t.subtasks && t.subtasks.length){
-        o.subtasks = t.subtasks.map(function(s){ return (s.done ? "[✓] " : "") + s.text; });
+        o.subtasks = t.subtasks.map(function(s){
+          var so = { id: s.id, text: s.text, done: !!s.done };
+          var slim = tl && tl.subtaskLimits && tl.subtaskLimits[s.id];
+          if (slim) so.durationMin = Math.round(slim / 60);
+          return so;
+        });
       }
       return o;
     });
@@ -7054,6 +7072,10 @@ function defaultState(){
       "- Responde ÚNICAMENTE con un bloque ```json``` válido siguiendo el esquema exacto.",
       "- Si quiero una alarma que NO deje de sonar hasta ejecutar la tarea desde Bitácora, pon \"strictAlarm\": true y una \"time\" en formato \"HH:MM\" (24 h).",
       "- Para rutinas/hábitos con distinta tarea por día usa \"dayTasks\" con claves \"0\"=Dom, \"1\"=Lun, \"2\"=Mar, \"3\"=Mié, \"4\"=Jue, \"5\"=Vie, \"6\"=Sáb.",
+      "- SUBTAREAS (en tasks, habits y routines):",
+      "  * \"subtasks\": lista de subtareas (texto o { \"id\"?, \"text\", \"durationMin\"? }). En tareas puntuales nunca borra subtareas ya completadas; en hábitos/rutinas las que quites se archivan sin perder historial. \"durationMin\" (1-1440) aplica a subtareas de tareas puntuales.",
+      "  * \"addSubtasks\": añade subtareas a un elemento existente (indicando su \"id\") sin reemplazar las actuales ni tener que repetir text/date/days.",
+      "  * \"removeSubtaskIds\": lista de \"id\" de subtareas pendientes a quitar/archivar.",
       "- En \"mode\": usa \"merge\" para añadir/actualizar/eliminar lo que indiques, o \"replace_day\" para reemplazar solo las tareas pendientes de \"date\" (nunca borra tareas ya completadas).",
       "- Para modificar un elemento existente incluye su \"id\". Para eliminarlo pon \"action\": \"delete\" con su \"id\".",
       "",
@@ -7065,13 +7087,13 @@ function defaultState(){
       '  "date": "' + today + '",',
       '  "note": "Resumen breve del plan",',
       '  "tasks": [',
-      '    { "text": "Estudiar cálculo", "date": "' + today + '", "time": "15:00", "durationMin": 45, "strictAlarm": true, "subtasks": ["Repasar derivadas", "5 ejercicios"] }',
+      '    { "text": "Estudiar cálculo", "date": "' + today + '", "time": "15:00", "durationMin": 45, "strictAlarm": true, "subtasks": [{ "text": "Repasar derivadas", "durationMin": 20 }, "5 ejercicios"] }',
       "  ],",
       '  "habits": [',
-      '    { "text": "Lectura diaria", "time": "21:00", "strictAlarm": true, "dayTasks": { "1": "Ficción", "3": "Historia" } }',
+      '    { "text": "Lectura diaria", "time": "21:00", "strictAlarm": true, "dayTasks": { "1": "Ficción", "3": "Historia" }, "subtasks": ["Preparar libro", "Leer 20 min"] }',
       "  ],",
       '  "routines": [',
-      '    { "text": "Gimnasio", "days": [1, 2, 3, 5], "time": "07:00", "strictAlarm": true, "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" } }',
+      '    { "text": "Gimnasio", "days": [1, 2, 3, 5], "time": "07:00", "strictAlarm": true, "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" }, "subtasks": ["Calentamiento", "Series principales"] }',
       "  ]",
       "}",
       "```",
@@ -7113,6 +7135,43 @@ function defaultState(){
       throw new Error("El plan excede el máximo permitido por seguridad.");
 
     var cleanId = function(v){ return typeof v === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(v) ? v : null; };
+    function parseSubtaskList(raw, ownerLabel, allowDuration){
+      if (raw === undefined) return undefined;
+      if (!Array.isArray(raw)) throw new Error("Las subtareas en «" + ownerLabel + "» deben ser una lista.");
+      var out = [];
+      raw.forEach(function(s){
+        if (typeof s === "string"){
+          var txt = s.trim().slice(0, 120);
+          if (txt) out.push({ id: null, text: txt, durationMin: null });
+          return;
+        }
+        if (isRecord(s)){
+          var txtObj = typeof s.text === "string" ? s.text.trim().slice(0, 120) : "";
+          if (!txtObj) throw new Error("Hay una subtarea sin texto en «" + ownerLabel + "».");
+          var sDur = null;
+          if (allowDuration && s.durationMin !== undefined && s.durationMin !== null && s.durationMin !== ""){
+            var sdn = Number(s.durationMin);
+            if (!Number.isFinite(sdn) || sdn < 1 || sdn > 1440) throw new Error("Duración inválida en subtarea «" + txtObj + "».");
+            sDur = Math.round(sdn);
+          }
+          out.push({ id: cleanId(s.id), text: txtObj, durationMin: sDur });
+        }
+      });
+      return out.slice(0, 30);
+    }
+    function parseSubtaskIdList(raw, ownerLabel){
+      if (raw === undefined) return undefined;
+      if (!Array.isArray(raw)) throw new Error("removeSubtaskIds en «" + ownerLabel + "» debe ser una lista.");
+      return raw.map(cleanId).filter(Boolean).slice(0, 30);
+    }
+    function subtaskSummaryTag(subs, addSubs, remIds){
+      var parts = [];
+      if (subs && subs.length) parts.push(subs.length + " subtarea(s)");
+      if (addSubs && addSubs.length) parts.push("+" + addSubs.length + " subtarea(s)");
+      if (remIds && remIds.length) parts.push("-" + remIds.length + " subtarea(s)");
+      return parts.length ? " · " + parts.join(", ") : "";
+    }
+
     var tasks = [], habits = [], routines = [], summary = [], strictCount = 0;
 
     tasksIn.forEach(function(item, idx){
@@ -7126,26 +7185,26 @@ function defaultState(){
         return;
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 140) : "";
-      if (!text) throw new Error("La tarea #" + (idx + 1) + " no tiene texto.");
-      var ds = item.date === undefined ? defaultDate : String(item.date).trim();
-      if (!validArchiveDate(ds)) throw new Error("Fecha inválida en tarea «" + text + "».");
+      var labelForErr = text || id || ("#" + (idx + 1));
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, true);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, true);
+      var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
+      var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
+      if (!text && !(id && hasSubOps)) throw new Error("La tarea #" + (idx + 1) + " no tiene texto.");
+      var ds = item.date === undefined ? (id && hasSubOps ? null : defaultDate) : String(item.date).trim();
+      if (ds !== null && !validArchiveDate(ds)) throw new Error("Fecha inválida en tarea «" + labelForErr + "».");
       var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
-      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida (usa HH:MM) en tarea «" + text + "».");
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida (usa HH:MM) en tarea «" + labelForErr + "».");
       var dur = null;
       if (item.durationMin !== undefined && item.durationMin !== null && item.durationMin !== ""){
         var dn = Number(item.durationMin);
-        if (!Number.isFinite(dn) || dn < 1 || dn > 1440) throw new Error("Duración inválida en tarea «" + text + "».");
+        if (!Number.isFinite(dn) || dn < 1 || dn > 1440) throw new Error("Duración inválida en tarea «" + labelForErr + "».");
         dur = Math.round(dn);
       }
       var strict = !!item.strictAlarm && !!time;
       if (strict) strictCount++;
-      var subtasks = Array.isArray(item.subtasks) ? item.subtasks.map(function(s){
-        if (typeof s === "string") return s.trim().slice(0, 120);
-        if (isRecord(s) && typeof s.text === "string") return s.text.trim().slice(0, 120);
-        return "";
-      }).filter(Boolean).slice(0, 30) : undefined;
-      tasks.push({ action: "upsert", id: id, text: text, date: ds, time: time, durationMin: dur, strictAlarm: strict, clearTime: item.time === null || item.time === "", subtasks: subtasks });
-      summary.push("📌 " + (id ? "Actualizar" : "Nueva") + " tarea: " + text + " (" + ds + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : "") + ")");
+      tasks.push({ action: "upsert", id: id, text: text, date: ds, time: time, durationMin: dur, strictAlarm: strict, clearTime: item.time === null || item.time === "", subtasks: subtasks, addSubtasks: addSubtasks, removeSubtaskIds: removeSubtaskIds });
+      summary.push("📌 " + (id ? "Actualizar" : "Nueva") + " tarea: " + (text || id) + " (" + (ds || "misma fecha") + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : "") + ")" + subtaskSummaryTag(subtasks, addSubtasks, removeSubtaskIds));
     });
 
     habitsIn.forEach(function(item, idx){
@@ -7159,16 +7218,21 @@ function defaultState(){
         return;
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 120) : "";
-      if (!text) throw new Error("El hábito #" + (idx + 1) + " no tiene texto.");
+      var labelForErr = text || id || ("#" + (idx + 1));
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false);
+      var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
+      var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
+      if (!text && !(id && hasSubOps)) throw new Error("El hábito #" + (idx + 1) + " no tiene texto.");
       var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
-      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en hábito «" + text + "».");
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en hábito «" + labelForErr + "».");
       var strict = !!item.strictAlarm && !!time;
       if (strict) strictCount++;
       var dayTasks = item.dayTasks === null ? null : (item.dayTasks !== undefined ? sanitizeDayTasks(item.dayTasks) : undefined);
       if (item.dayTasks !== undefined && item.dayTasks !== null && !isRecord(item.dayTasks))
-        throw new Error("dayTasks inválido en hábito «" + text + "».");
-      habits.push({ action: "upsert", id: id, text: text, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks });
-      summary.push("🔥 " + (id ? "Actualizar" : "Nuevo") + " hábito: " + text + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : ""));
+        throw new Error("dayTasks inválido en hábito «" + labelForErr + "».");
+      habits.push({ action: "upsert", id: id, text: text, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks, subtasks: subtasks, addSubtasks: addSubtasks, removeSubtaskIds: removeSubtaskIds });
+      summary.push("🔥 " + (id ? "Actualizar" : "Nuevo") + " hábito: " + (text || id) + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : "") + subtaskSummaryTag(subtasks, addSubtasks, removeSubtaskIds));
     });
 
     routinesIn.forEach(function(item, idx){
@@ -7182,19 +7246,29 @@ function defaultState(){
         return;
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 100) : "";
-      if (!text) throw new Error("La rutina #" + (idx + 1) + " no tiene texto.");
-      if (!Array.isArray(item.days) || !item.days.length) throw new Error("La rutina «" + text + "» debe indicar days (0..6).");
-      var days = item.days.map(Number).filter(function(d, i, arr){ return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === i; });
-      if (!days.length) throw new Error("Días inválidos en rutina «" + text + "».");
+      var labelForErr = text || id || ("#" + (idx + 1));
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false);
+      var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
+      var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
+      if (!text && !(id && hasSubOps)) throw new Error("La rutina #" + (idx + 1) + " no tiene texto.");
+      var days = null;
+      if (item.days !== undefined){
+        if (!Array.isArray(item.days) || !item.days.length) throw new Error("La rutina «" + labelForErr + "» debe indicar days (0..6).");
+        days = item.days.map(Number).filter(function(d, i, arr){ return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === i; });
+        if (!days.length) throw new Error("Días inválidos en rutina «" + labelForErr + "».");
+      } else if (!(id && hasSubOps)){
+        throw new Error("La rutina «" + labelForErr + "» debe indicar days (0..6).");
+      }
       var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
-      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en rutina «" + text + "».");
+      if (time && !validTimeHHMM(time)) throw new Error("Hora inválida en rutina «" + labelForErr + "».");
       var strict = !!item.strictAlarm && !!time;
       if (strict) strictCount++;
-      var dayTasks = item.dayTasks === null ? null : (item.dayTasks !== undefined ? sanitizeDayTasks(item.dayTasks, days) : undefined);
+      var dayTasks = item.dayTasks === null ? null : (item.dayTasks !== undefined ? sanitizeDayTasks(item.dayTasks, days || undefined) : undefined);
       if (item.dayTasks !== undefined && item.dayTasks !== null && !isRecord(item.dayTasks))
-        throw new Error("dayTasks inválido en rutina «" + text + "».");
-      routines.push({ action: "upsert", id: id, text: text, days: days, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks });
-      summary.push("🔁 " + (id ? "Actualizar" : "Nueva") + " rutina: " + text + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : ""));
+        throw new Error("dayTasks inválido en rutina «" + labelForErr + "».");
+      routines.push({ action: "upsert", id: id, text: text, days: days, time: time, clearTime: item.time === null || item.time === "", strictAlarm: strict, dayTasks: dayTasks, subtasks: subtasks, addSubtasks: addSubtasks, removeSubtaskIds: removeSubtaskIds });
+      summary.push("🔁 " + (id ? "Actualizar" : "Nueva") + " rutina: " + (text || id) + (time ? " · " + time : "") + (strict ? " · 🚨 estricta" : "") + subtaskSummaryTag(subtasks, addSubtasks, removeSubtaskIds));
     });
 
     if (!tasks.length && !habits.length && !routines.length && mode !== "replace_day")
@@ -7211,7 +7285,106 @@ function defaultState(){
     if (!dataReady || window.isImportingBackup) throw new Error("Espera a que la bitácora termine de cargar.");
     var parsed = (rawOrParsed && rawOrParsed.plan) ? rawOrParsed : parseAiControlPlan(rawOrParsed);
     var plan = parsed.plan;
-    var applied = { tasks: 0, habits: 0, routines: 0, removed: 0, strict: 0 };
+    var applied = { tasks: 0, habits: 0, routines: 0, subtasks: 0, removed: 0, strict: 0 };
+    var today = todayStr();
+
+    function setSubLimit(ds, subId, durMin){
+      if (!durMin || !ds) return;
+      if (!state.timeLog[ds]) state.timeLog[ds] = { thinking: 0, tasks: {}, subtasks: {} };
+      if (!state.timeLog[ds].subtaskLimits) state.timeLog[ds].subtaskLimits = {};
+      state.timeLog[ds].subtaskLimits[subId] = durMin * 60;
+    }
+
+    function applySubtasksToItem(target, spec, ds, isRecurring){
+      var hasAny = spec.subtasks !== undefined || (spec.addSubtasks && spec.addSubtasks.length) || (spec.removeSubtaskIds && spec.removeSubtaskIds.length);
+      if (!hasAny) return;
+      if (!Array.isArray(target.subtasks)) target.subtasks = [];
+      var runningSub = state.tracking && state.tracking.status === "task" ? state.tracking.subtaskId : null;
+
+      if (spec.subtasks !== undefined){
+        if (!isRecurring){
+          var byId = {};
+          target.subtasks.forEach(function(s){ byId[s.id] = s; });
+          var keptIds = {}, nextList = [];
+          spec.subtasks.forEach(function(entry){
+            var prev = entry.id && byId[entry.id] ? byId[entry.id] : null;
+            var sid = prev ? prev.id : (entry.id && !nextList.some(function(x){ return x.id === entry.id; }) ? entry.id : uid());
+            keptIds[sid] = true;
+            var obj = prev ? Object.assign({}, prev, { text: entry.text }) : { id: sid, text: entry.text, done: false, createdAt: ds };
+            nextList.push(obj);
+            if (entry.durationMin) setSubLimit(ds, sid, entry.durationMin);
+          });
+          /* Nunca borrar subtareas ya completadas de una tarea puntual */
+          target.subtasks.forEach(function(s){
+            if (s.done && !keptIds[s.id]){
+              nextList.push(s);
+              keptIds[s.id] = true;
+            }
+          });
+          if (runningSub && byId[runningSub] && !keptIds[runningSub]) pauseTask();
+          target.subtasks = nextList;
+        } else {
+          var byIdRec = {};
+          target.subtasks.forEach(function(s){ byIdRec[s.id] = s; });
+          var keptRec = {}, updated = [];
+          spec.subtasks.forEach(function(entry){
+            var prev = entry.id && byIdRec[entry.id] ? byIdRec[entry.id] : null;
+            if (prev){
+              prev.text = entry.text;
+              delete prev.archivedAt;
+              keptRec[prev.id] = true;
+            } else {
+              var newId = entry.id && !byIdRec[entry.id] ? entry.id : uid();
+              updated.push({ id: newId, text: entry.text, done: false, createdAt: ds });
+              keptRec[newId] = true;
+            }
+          });
+          target.subtasks.forEach(function(s){
+            if (!keptRec[s.id] && (!s.archivedAt || ds < s.archivedAt)){
+              s.archivedAt = ds;
+              if (runningSub === s.id) pauseTask();
+            }
+          });
+          target.subtasks = target.subtasks.concat(updated);
+        }
+        applied.subtasks += spec.subtasks.length;
+      }
+
+      if (spec.removeSubtaskIds && spec.removeSubtaskIds.length){
+        var remSet = {};
+        spec.removeSubtaskIds.forEach(function(rid){ remSet[rid] = true; });
+        if (!isRecurring){
+          target.subtasks = target.subtasks.filter(function(s){
+            if (remSet[s.id] && !s.done){
+              if (runningSub === s.id) pauseTask();
+              applied.removed++;
+              return false;
+            }
+            return true;
+          });
+        } else {
+          target.subtasks.forEach(function(s){
+            if (remSet[s.id] && (!s.archivedAt || ds < s.archivedAt)){
+              s.archivedAt = ds;
+              if (runningSub === s.id) pauseTask();
+              applied.removed++;
+            }
+          });
+        }
+      }
+
+      if (spec.addSubtasks && spec.addSubtasks.length){
+        spec.addSubtasks.forEach(function(entry){
+          var exists = entry.id && target.subtasks.some(function(s){ return s.id === entry.id; });
+          var newId = (entry.id && !exists) ? entry.id : uid();
+          target.subtasks.push({ id: newId, text: entry.text, done: false, createdAt: ds });
+          if (!isRecurring && entry.durationMin) setSubLimit(ds, newId, entry.durationMin);
+          applied.subtasks++;
+        });
+      }
+
+      openSubtasks[target.id] = true;
+    }
 
     if (plan.mode === "replace_day"){
       var keep = [];
@@ -7239,33 +7412,32 @@ function defaultState(){
         return;
       }
       var existing = t.id ? (state.oneoff || []).find(function(o){ return o.id === t.id; }) : null;
-      var targetId, targetDate = t.date;
+      var targetObj, targetId, targetDate;
       if (existing){
-        if (existing.date !== t.date){
+        targetDate = t.date || existing.date;
+        if (existing.date !== targetDate){
           var oldRem = getReminder(existing.date, existing.id);
           setReminder(existing.date, existing.id, null);
           clearStrictAlarmEntry(existing.date, existing.id);
-          existing.date = t.date;
-          if (!t.time && !t.clearTime && oldRem) setReminder(t.date, existing.id, oldRem);
+          existing.date = targetDate;
+          if (!t.time && !t.clearTime && oldRem) setReminder(targetDate, existing.id, oldRem);
         }
-        existing.text = t.text;
-        if (t.subtasks !== undefined){
-          existing.subtasks = t.subtasks.map(function(st){ return { id: uid(), text: st, done: false }; });
-        }
+        if (t.text) existing.text = t.text;
+        targetObj = existing;
         targetId = existing.id;
       } else {
+        if (!t.text) return;
+        targetDate = t.date || plan.date || today;
         targetId = t.id || uid();
-        var obj = { id: targetId, text: t.text, date: t.date };
-        if (t.subtasks && t.subtasks.length){
-          obj.subtasks = t.subtasks.map(function(st){ return { id: uid(), text: st, done: false }; });
-        }
-        state.oneoff.push(obj);
+        targetObj = { id: targetId, text: t.text, date: targetDate };
+        state.oneoff.push(targetObj);
         rememberSavedTask(t.text);
       }
+      applySubtasksToItem(targetObj, t, targetDate, false);
       if (t.time){
         setReminder(targetDate, targetId, t.time);
         if (t.strictAlarm){
-          setStrictAlarm(targetDate, targetId, t.time, t.text);
+          setStrictAlarm(targetDate, targetId, t.time, targetObj.text);
           applied.strict++;
         } else {
           clearStrictAlarmEntry(targetDate, targetId);
@@ -7285,24 +7457,28 @@ function defaultState(){
     plan.habits.forEach(function(h){
       if (h.action === "delete"){
         var hd = (state.habits || []).find(function(x){ return x.id === h.id && !x.archivedAt; });
-        if (hd){ hd.archivedAt = todayStr(); clearStrictAlarmEntry(todayStr(), hd.id); applied.removed++; }
+        if (hd){ hd.archivedAt = today; clearStrictAlarmEntry(today, hd.id); applied.removed++; }
         return;
       }
       var existing = h.id ? (state.habits || []).find(function(x){ return x.id === h.id; }) : null;
+      var targetHabit;
       if (existing){
-        existing.text = h.text;
+        if (h.text) existing.text = h.text;
         if (h.time) existing.time = h.time; else if (h.clearTime) delete existing.time;
         if (h.strictAlarm && existing.time){ existing.strictAlarm = true; applied.strict++; }
         else if (h.clearTime || h.strictAlarm === false) delete existing.strictAlarm;
         if (h.dayTasks === null) delete existing.dayTasks;
         else if (h.dayTasks !== undefined) existing.dayTasks = h.dayTasks;
+        targetHabit = existing;
       } else {
-        var nh = { id: h.id || uid(), text: h.text, createdAt: todayStr() };
-        if (h.time) nh.time = h.time;
-        if (h.strictAlarm && h.time){ nh.strictAlarm = true; applied.strict++; }
-        if (h.dayTasks) nh.dayTasks = h.dayTasks;
-        state.habits.push(nh);
+        if (!h.text) return;
+        targetHabit = { id: h.id || uid(), text: h.text, createdAt: today };
+        if (h.time) targetHabit.time = h.time;
+        if (h.strictAlarm && h.time){ targetHabit.strictAlarm = true; applied.strict++; }
+        if (h.dayTasks) targetHabit.dayTasks = h.dayTasks;
+        state.habits.push(targetHabit);
       }
+      applySubtasksToItem(targetHabit, h, today, true);
       applied.habits++;
     });
 
@@ -7310,24 +7486,28 @@ function defaultState(){
       if (r.action === "delete"){
         var beforeLen = (state.routines || []).length;
         state.routines = (state.routines || []).filter(function(x){ return x.id !== r.id; });
-        if (state.routines.length < beforeLen){ clearStrictAlarmEntry(todayStr(), r.id); applied.removed++; }
+        if (state.routines.length < beforeLen){ clearStrictAlarmEntry(today, r.id); applied.removed++; }
         return;
       }
       var existing = r.id ? (state.routines || []).find(function(x){ return x.id === r.id; }) : null;
+      var targetRoutine;
       if (existing){
-        existing.text = r.text;
-        existing.days = r.days;
+        if (r.text) existing.text = r.text;
+        if (r.days && r.days.length) existing.days = r.days;
         if (r.time) existing.time = r.time; else if (r.clearTime) existing.time = "";
         if (r.strictAlarm && existing.time){ existing.strictAlarm = true; applied.strict++; }
         else if (r.clearTime || r.strictAlarm === false) delete existing.strictAlarm;
         if (r.dayTasks === null) delete existing.dayTasks;
         else if (r.dayTasks !== undefined) existing.dayTasks = r.dayTasks;
+        targetRoutine = existing;
       } else {
-        var nr = { id: r.id || uid(), text: r.text, days: r.days, time: r.time || "", createdAt: todayStr() };
-        if (r.strictAlarm && r.time){ nr.strictAlarm = true; applied.strict++; }
-        if (r.dayTasks) nr.dayTasks = r.dayTasks;
-        state.routines.push(nr);
+        if (!r.text || !r.days || !r.days.length) return;
+        targetRoutine = { id: r.id || uid(), text: r.text, days: r.days, time: r.time || "", createdAt: today };
+        if (r.strictAlarm && r.time){ targetRoutine.strictAlarm = true; applied.strict++; }
+        if (r.dayTasks) targetRoutine.dayTasks = r.dayTasks;
+        state.routines.push(targetRoutine);
       }
+      applySubtasksToItem(targetRoutine, r, today, true);
       applied.routines++;
     });
 
@@ -7379,7 +7559,7 @@ function defaultState(){
     aiControlDraft = box ? box.value : aiControlDraft;
     try {
       var res = applyAiControlPlan(aiControlDraft);
-      var msg = "✅ Plan aplicado: " + res.counts.tasks + " tarea(s), " + res.counts.habits + " hábito(s), " + res.counts.routines + " rutina(s)" + (res.counts.strict ? " · " + res.counts.strict + " alarma(s) estricta(s)." : ".");
+      var msg = "✅ Plan aplicado: " + res.counts.tasks + " tarea(s), " + res.counts.habits + " hábito(s), " + res.counts.routines + " rutina(s)" + (res.counts.subtasks ? ", " + res.counts.subtasks + " subtarea(s)" : "") + (res.counts.strict ? " · " + res.counts.strict + " alarma(s) estricta(s)." : ".");
       showToast(msg);
       if (res.counts.strict && getUnarmedStrictEntries().length){
         aiControlOpen = true;

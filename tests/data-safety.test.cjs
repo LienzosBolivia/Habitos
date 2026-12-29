@@ -1460,8 +1460,8 @@ test('AI Control prompt includes habits, routines, 15-day history, all future ta
   await a.seed({
     coins:{balance:42},
     savedTasks:[{text:'Repasar inglés',uses:3,lastUsedAt:a.nowMs()}],
-    habits:[{id:'h1',text:'Leer 20 min',createdAt:ds,time:'21:00',strictAlarm:true,dayTasks:{1:'Ficción'}}],
-    routines:[{id:'r1',text:'Gimnasio',days:[1,3,5],time:'07:00',dayTasks:{1:'Pecho',3:'Espalda'}}],
+    habits:[{id:'h1',text:'Leer 20 min',createdAt:ds,time:'21:00',strictAlarm:true,dayTasks:{1:'Ficción'},subtasks:[{id:'hs1',text:'Abrir libro',done:false,createdAt:ds}]}],
+    routines:[{id:'r1',text:'Gimnasio',days:[1,3,5],time:'07:00',dayTasks:{1:'Pecho',3:'Espalda'},subtasks:[{id:'rs1',text:'Calentar',done:false,createdAt:ds}]}],
     oneoff:[
       {id:'t1',text:'Estudiar cálculo',date:ds,subtasks:[{id:'s1',text:'Derivadas',done:false}]},
       {id:'tdone',text:'Ya terminada',date:ds},
@@ -1478,6 +1478,12 @@ test('AI Control prompt includes habits, routines, 15-day history, all future ta
 
   const prompt=a.buildAiControlPrompt();
   assert.match(prompt,/Leer 20 min/);
+  assert.match(prompt,/Abrir libro/);
+  assert.match(prompt,/"id": "hs1"/);
+  assert.match(prompt,/Calentar/);
+  assert.match(prompt,/"id": "rs1"/);
+  assert.match(prompt,/"id": "s1"/);
+  assert.match(prompt,/"done": false/);
   assert.match(prompt,/doneLast15d": 1/);
   assert.match(prompt,/Gimnasio/);
   assert.match(prompt,/Pecho/);
@@ -1491,6 +1497,8 @@ test('AI Control prompt includes habits, routines, 15-day history, all future ta
   assert.match(prompt,/Tarea hace 10 días/);
   assert.match(prompt,/Examen lejano/);
   assert.match(prompt,/Repasar inglés/);
+  assert.match(prompt,/addSubtasks/);
+  assert.match(prompt,/removeSubtaskIds/);
   assert.doesNotMatch(prompt,/Tarea muy antigua/);
   assert.doesNotMatch(prompt,/PROYECTO_SECRETO_NO_EXPONER/);
   assert.doesNotMatch(prompt,/Tarea privada/);
@@ -1663,6 +1671,95 @@ test('Android batch activation URI and batch ack populate state.nativeArmed, and
   const badFlag=plain(backup);
   badFlag.state.habits[0].strictAlarm='yes';
   assert.throws(()=>a.validateBackup(badFlag),/alarma estricta/);
+}));
+
+test('AI Control manages subtasks inside tasks, habits and routines while preserving completed work and history',()=>fixture(async({a})=>{
+  const ds=a.todayStr();
+  const nextDay=a.addDays(ds,2);
+  await a.seed({
+    oneoff:[
+      {
+        id:'t_sub',
+        text:'Proyecto de física',
+        date:nextDay,
+        subtasks:[
+          {id:'s_done',text:'Resumen ya listo',done:true,createdAt:ds},
+          {id:'s_pend',text:'Pendiente vieja',done:false,createdAt:ds}
+        ]
+      }
+    ],
+    habits:[
+      {id:'h_sub',text:'Mañana enfocada',createdAt:ds,time:'07:00',subtasks:[{id:'hs_old',text:'Estirar 5 min',done:false,createdAt:ds}]}
+    ],
+    routines:[
+      {id:'r_sub',text:'Gym',days:[1,3,5],time:'18:00',subtasks:[{id:'rs_old',text:'Calentar',done:false,createdAt:ds}]}
+    ]
+  });
+
+  // 1) Partial ID-only update using addSubtasks & removeSubtaskIds preserves text/date/days and refuses to delete done subtask.
+  const partial={
+    mode:'merge',
+    tasks:[{
+      id:'t_sub',
+      addSubtasks:[{id:'s_new',text:'Hacer 10 ejercicios',durationMin:25}],
+      removeSubtaskIds:['s_done','s_pend']
+    }],
+    habits:[{
+      id:'h_sub',
+      addSubtasks:['Tomar agua'],
+      removeSubtaskIds:['hs_old']
+    }],
+    routines:[{
+      id:'r_sub',
+      addSubtasks:['Movilidad hombros']
+    }]
+  };
+  const r1=a.applyAiControlPlan(JSON.stringify(partial));
+  assert.equal(r1.ok,true);
+  assert.equal(r1.counts.subtasks,3);
+
+  const task=a.state.oneoff.find(o=>o.id==='t_sub');
+  assert.equal(task.text,'Proyecto de física');
+  assert.equal(task.date,nextDay);
+  assert.ok(task.subtasks.find(s=>s.id==='s_done' && s.done===true),'done subtask must never be deleted');
+  assert.equal(task.subtasks.find(s=>s.id==='s_pend'),undefined,'pending subtask removed');
+  assert.ok(task.subtasks.find(s=>s.id==='s_new' && s.text==='Hacer 10 ejercicios'));
+  assert.equal(a.state.timeLog[nextDay].subtaskLimits.s_new,1500);
+
+  const habit=a.state.habits.find(h=>h.id==='h_sub');
+  assert.equal(habit.text,'Mañana enfocada');
+  assert.equal(habit.subtasks.find(s=>s.id==='hs_old').archivedAt,ds,'habit subtask archived, not destroyed');
+  assert.ok(habit.subtasks.find(s=>s.text==='Tomar agua'));
+  const todayHabit=a.getTasksForDate(ds).find(x=>x.id==='h_sub');
+  assert.deepEqual(plain(todayHabit.subtasks.map(s=>s.text)),['Tomar agua']);
+
+  const routine=a.state.routines.find(r=>r.id==='r_sub');
+  assert.deepEqual(plain(routine.days),[1,3,5]);
+  assert.deepEqual(plain(routine.subtasks.map(s=>s.text)),['Calentar','Movilidad hombros']);
+
+  // 2) Replacing subtasks list on task still preserves done subtask s_done and edits s_new in place.
+  const replaceSubs={
+    mode:'merge',
+    tasks:[{
+      id:'t_sub',
+      subtasks:[{id:'s_new',text:'Hacer 12 ejercicios',durationMin:30},'Revisar respuestas']
+    }],
+    routines:[{
+      id:'r_sub',
+      subtasks:['Cardio suave']
+    }]
+  };
+  a.applyAiControlPlan(JSON.stringify(replaceSubs));
+  assert.ok(task.subtasks.find(s=>s.id==='s_done' && s.done===true),'done subtask preserved on subtasks update');
+  assert.equal(task.subtasks.find(s=>s.id==='s_new').text,'Hacer 12 ejercicios');
+  assert.equal(a.state.timeLog[nextDay].subtaskLimits.s_new,1800);
+  assert.ok(task.subtasks.find(s=>s.text==='Revisar respuestas'));
+  assert.equal(routine.subtasks.find(s=>s.id==='rs_old').archivedAt,ds);
+  assert.ok(routine.subtasks.find(s=>s.text==='Cardio suave'));
+
+  // 3) Resulting backup must remain 100% valid.
+  const backup=await a.buildMasterBackupJSON();
+  assert.doesNotThrow(()=>a.validateBackup(backup));
 }));
 
 

@@ -842,24 +842,38 @@ test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers 
   assert.doesNotMatch(promptText,/PROYECTO_PRIVADO_UI/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
-  // Paste realistic LLM response with prose + ```json``` fence.
+  // Paste realistic LLM response with prose + ```json``` fence including subtasks on task and habit.
   const ds=await page.evaluate(()=>appTest.todayStr());
-  const llmReply=`Aquí está tu organización de hoy:\n\`\`\`json\n{\n  "schema": "bitacora_ai_plan_v1",\n  "mode": "merge",\n  "date": "${ds}",\n  "note": "Enfoque mañana",\n  "tasks": [{ "text": "Resolver guía IA", "date": "${ds}", "time": "10:15", "durationMin": 30, "strictAlarm": true }],\n  "habits": [{ "text": "Agua al despertar", "time": "07:00" }],\n  "routines": [{ "text": "Gym IA", "days": [1, 2, 3], "time": "18:00", "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" } }]\n}\n\`\`\`\n¡Éxito!`;
+  const llmReply=`Aquí está tu organización de hoy:\n\`\`\`json\n{\n  "schema": "bitacora_ai_plan_v1",\n  "mode": "merge",\n  "date": "${ds}",\n  "note": "Enfoque mañana",\n  "tasks": [{ "text": "Resolver guía IA", "date": "${ds}", "time": "10:15", "durationMin": 30, "strictAlarm": true, "subtasks": [{ "text": "Leer teoría", "durationMin": 10 }, "Hacer ejercicios"] }],\n  "habits": [{ "text": "Agua al despertar", "time": "07:00", "subtasks": ["Servir vaso", "Tomar antes del café"] }],\n  "routines": [{ "text": "Gym IA", "days": [1, 2, 3], "time": "18:00", "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" }, "subtasks": ["Calentar 5 min"] }]\n}\n\`\`\`\n¡Éxito!`;
 
   await page.locator('#aiControlPasteBox').fill(llmReply);
   await page.locator('[data-action="ai-preview-paste"]').click();
-  assert.match(await page.locator('.ai-control-feedback.is-preview').innerText(),/Resolver guía IA/);
+  const previewText=await page.locator('.ai-control-feedback.is-preview').innerText();
+  assert.match(previewText,/Resolver guía IA/);
+  assert.match(previewText,/2 subtarea/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
   await page.locator('[data-action="ai-apply-paste"]').click();
+  const taskListText=await page.locator('.task-list').innerText();
+  assert.match(taskListText,/Subtareas \(0\/2\)/);
+  assert.match(taskListText,/Leer teoría/);
+  assert.match(taskListText,/Hacer ejercicios/);
+  assert.match(taskListText,/Servir vaso/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
   const afterApply=await page.evaluate(async(day)=>{
     const t=appTest.state.oneoff.find(o=>o.text==='Resolver guía IA');
     const h=appTest.state.habits.find(x=>x.text==='Agua al despertar');
     const r=appTest.state.routines.find(x=>x.text==='Gym IA');
+    const firstSubId=t&&t.subtasks&&t.subtasks[0]?t.subtasks[0].id:null;
     return {
       hasTask:!!t,
+      taskSubCount:t&&t.subtasks?t.subtasks.length:0,
+      firstSubLimit:firstSubId&&appTest.state.timeLog[day]&&appTest.state.timeLog[day].subtaskLimits?appTest.state.timeLog[day].subtaskLimits[firstSubId]:null,
       strict:t?appTest.hasStrictAlarm(day,t.id):false,
       hasHabit:!!h,
+      habitSubCount:h&&h.subtasks?h.subtasks.length:0,
+      routineSubCount:r&&r.subtasks?r.subtasks.length:0,
       dayTask2:r&&r.dayTasks?r.dayTasks['2']:null,
       projectName:appTest.state.projects[0]?.name,
       coins:appTest.state.coins.balance,
@@ -867,8 +881,12 @@ test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers 
     };
   },ds);
   assert.equal(afterApply.hasTask,true);
+  assert.equal(afterApply.taskSubCount,2);
+  assert.equal(afterApply.firstSubLimit,600);
   assert.equal(afterApply.strict,true);
   assert.equal(afterApply.hasHabit,true);
+  assert.equal(afterApply.habitSubCount,2);
+  assert.equal(afterApply.routineSubCount,1);
   assert.equal(afterApply.dayTask2,'Pierna');
   assert.equal(afterApply.projectName,'PROYECTO_PRIVADO_UI');
   assert.equal(afterApply.coins,50);
