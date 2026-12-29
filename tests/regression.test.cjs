@@ -842,7 +842,7 @@ test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers 
   assert.equal(await page.locator('.follow-picker').count(),0);
   assert.equal(await page.locator('#aiControlPanel').count(),1);
   assert.equal(await page.locator('.alarm-settings').evaluate(el=>el.open),false);
-  assert.equal(await page.locator('a.alarm-apk-btn[href*="bitacora-alarmas-2.3.0.apk"]').isVisible(),true);
+  assert.equal(await page.locator('a.alarm-apk-btn[href*="bitacora-alarmas-2.4.0.apk"]').isVisible(),true);
 
   // Open Control por IA and check prompt box includes agenda context while excluding project data.
   await page.locator('#aiControlPanel > summary').click();
@@ -934,4 +934,87 @@ test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers 
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
 
+test('Finanzas statement scanner UI: no notifications/Gmail, exact CSV upload, classify, analytics, reload, 320px/393px',async()=>withPage(async page=>{
+  await page.evaluate(()=>appTest.seed({}));
+  await page.locator('#finanzasBtn').click();
+  await page.waitForSelector('#finanzasMount .fin-hero');
+  const initialText = await page.locator('#finanzasMount').innerText();
+  assert.doesNotMatch(initialText, /notificaci[oó]n|gmail|traer notif|cuarentena/i);
+  assert.equal(await page.locator('#fin-hdr-upload').count(), 1);
+  assert.equal(await page.locator('#finanzasMount a[download*="apk"]').count(), 0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
+  // Upload a synthetic bank CSV statement via the real file input
+  const csvContent = [
+    'Banco: Banco de Crédito BCP',
+    'Nro. Cuenta: 201-00001234-3-00',
+    'Moneda: Bolivianos',
+    'Saldo Inicial: 100.00',
+    'Fecha;Hora;Descripción;Débito;Crédito;Saldo',
+    '01/10/2026;00:00:00;Interesganado;;0.50;100.50',
+    '10/10/2026;12:30:00;Almuerzo Prueba;25.50;;75.00',
+  ].join('\n');
+
+  await page.setInputFiles('#fin-upload-input', {
+    name: 'extracto_prueba.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csvContent, 'utf8'),
+  });
+
+  await page.waitForSelector('#fin-pv-confirm:not([disabled])');
+  const previewText = await page.locator('#fin-modal-panel').innerText();
+  assert.match(previewText, /Cuadra exacto/);
+  assert.match(previewText, /201-00001234-3-00/);
+  assert.match(previewText, /75[.,]00/);
+  await page.locator('#fin-pv-confirm').click();
+
+  await page.waitForSelector('.fin-inbox-card');
+  const heroText = await page.locator('.fin-hero-patrimonio').innerText();
+  assert.match(heroText, /Bs\s+75[.,]00/);
+  assert.equal(await page.locator('.fin-inbox-card').count(), 2);
+
+  // Classify Almuerzo Prueba via Inbox Zero drawer
+  await page.locator('.fin-inbox-card', { hasText: 'Almuerzo Prueba' }).click();
+  await page.waitForSelector('#fin-drw-cat');
+  await page.locator('#fin-drw-cat').selectOption('exp_almuerzos');
+  await page.locator('#fin-drw-save').click();
+  await page.waitForFunction(()=>document.querySelector('#fin-drawer-backdrop').classList.contains('fin-hidden'));
+
+  // Navigate Extractos, Cuentas, Árbol y Análisis (Treemap + Sankey + Todo banner), Movimientos, Ajustes
+  await page.locator('[data-fin-sub="statements"]').click();
+  assert.match(await page.locator('#fin-view-body').innerText(), /extracto_prueba\.csv/);
+  assert.match(await page.locator('#fin-view-body').innerText(), /Cuadra exacto/);
+
+  await page.locator('[data-fin-sub="accounts"]').click();
+  assert.match(await page.locator('#fin-view-body').innerText(), /75[.,]00/);
+  assert.doesNotMatch(await page.locator('#fin-view-body').innerText(), /Ver notif\./);
+
+  await page.locator('[data-fin-sub="analytics"]').click();
+  const showAllBtn = page.locator('#fin-analytics-show-all');
+  if (await showAllBtn.count()) await showAllBtn.click();
+  await page.waitForSelector('#fin-treemap-stage svg');
+  await page.locator('[data-fin-atab="sankey"]').click();
+  await page.waitForSelector('#fin-sankey-stage svg');
+
+  await page.locator('[data-fin-sub="ledger"]').click();
+  assert.match(await page.locator('#fin-view-body').innerText(), /Almuerzo Prueba/);
+
+  await page.locator('[data-fin-sub="settings"]').click();
+  const settingsText = await page.locator('#fin-view-body').innerText();
+  assert.doesNotMatch(settingsText, /notificaci[oó]n|gmail|reglas por app|probador de notificaciones/i);
+
+  // Mobile overflow check at 393px and 320px
+  await page.locator('[data-fin-sub="inbox"]').click();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await page.setViewportSize({width:320,height:700});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  // Reload persistence check
+  await page.reload();
+  await page.waitForFunction(()=>window.appTest);
+  await page.evaluate(()=>appTest.init());
+  await page.waitForFunction(()=>appTest.ready);
+  await page.locator('#finanzasBtn').click();
+  await page.waitForSelector('.fin-hero-patrimonio');
+  assert.match(await page.locator('.fin-hero-patrimonio').innerText(), /Bs\s+75[.,]00/);
+}));

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bitacora-cache-v45';
+const CACHE_NAME = 'bitacora-cache-v46';
 
 /* El MP3 NO se cachea aquí: la app lo guarda en IndexedDB y el Service Worker
    no debe interferir con su descarga. */
@@ -11,13 +11,15 @@ const URLS_TO_CACHE = [
   './finanzas/finanzas.css',
   './finanzas/index.js',
   './finanzas/models.js',
+  './finanzas/pdf-reader.js',
   './finanzas/parser.js',
   './finanzas/store.js',
-  './finanzas/android-bridge.js',
   './finanzas/drive-sync.js',
   './finanzas/charts.js',
   './finanzas/ui-inbox.js',
-  './finanzas/ui-views.js'
+  './finanzas/ui-views.js',
+  './finanzas/vendor/pdf.min.mjs',
+  './finanzas/vendor/pdf.worker.min.mjs'
 ];
 
 self.addEventListener('install', event => {

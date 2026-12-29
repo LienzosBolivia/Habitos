@@ -1,32 +1,28 @@
 /**
- * store.js — Estado reactivo v2 de Finanzas en Bitácora (`bitacora_finanzas_v1`).
- *   - Arranca 100% limpio (sin datos demo automáticos ni números inventados).
- *   - Migra automáticamente cualquier v1 con `isDemo: true` a estado limpio.
- *   - Guarda todas las notificaciones recibidas de Android (`rawNotifications`) y solo
- *     analiza / contabiliza las cuentas que el usuario marca explícitamente (`includedInAnalysis`).
+ * store.js — Estado reactivo v3 de Finanzas en Bitácora (`bitacora_finanzas_v1`).
+ *   - Basado 100% en extractos bancarios (PDF / CSV) y billetera de efectivo.
+ *   - Sin notificaciones Android ni verificación de correo electrónico.
+ *   - Migra automáticamente v1/v2 → v3 eliminando campos obsoletos.
+ *   - Deduplicación determinista por fingerprint entre extractos solapados o re-subidos.
+ *   - Ancla automáticamente `account.initialBalance` al saldo inicial del extracto más antiguo
+ *     y detecta brechas matemáticas (meses faltantes) entre extractos consecutivos.
  */
 
 import {
-  DEFAULT_BANK_RULES,
   DEFAULT_CATEGORIES,
   DEFAULT_EXCHANGE_RATE,
   SYSTEM_ADJUSTMENTS_ID,
   generateId,
+  getBankMeta,
   getCategoryById,
   getDateRangeBounds,
   getDescendantIds,
   round2,
   toBOB,
 } from './models.js';
-import {
-  extractAccountNumber,
-  groupDiscoveredNotificationAccounts,
-  matchBankNotification,
-  parseBankNotification,
-} from './parser.js';
 
 export const STORAGE_KEY = 'bitacora_finanzas_v1';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export function createBlankState() {
   return {
@@ -35,30 +31,65 @@ export function createBlankState() {
     updatedAt: new Date().toISOString(),
     accounts: [],
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
-    bankRules: DEFAULT_BANK_RULES.map((r) => ({
-      ...r,
-      appPatterns: [...r.appPatterns],
-      debitKeywords: [...r.debitKeywords],
-      creditKeywords: [...r.creditKeywords],
-      atmKeywords: [...r.atmKeywords],
-    })),
-    rawNotifications: [],
-    processedNotifIds: [],
+    statements: [],
     transactions: [],
-    quarantine: [],
-    androidSync: {
-      listenerEnabled: null,
-      lastSyncAt: null,
-      pendingAckIds: [],
-      remainingOnPhone: 0,
-      seenApps: [],
-    },
     settings: {
       exchangeRate: DEFAULT_EXCHANGE_RATE,
       lastDriveSyncAt: null,
       autoSyncDrive: true,
     },
   };
+}
+
+function normalizeDigits(str) {
+  return String(str || '').replace(/\D/g, '');
+}
+
+function sanitizeLoadedState(parsed) {
+  const clean = {
+    version: SCHEMA_VERSION,
+    isDemo: false,
+    updatedAt: parsed.updatedAt || new Date().toISOString(),
+    accounts: Array.isArray(parsed.accounts) ? parsed.accounts.map((a) => ({
+      id: a.id || generateId('acc'),
+      name: String(a.name || 'Cuenta').trim(),
+      bankCode: a.bankCode || 'generic',
+      bankName: a.bankName || a.name || 'Cuenta',
+      shortCode: a.shortCode || 'CT',
+      type: a.type === 'cash' ? 'cash' : 'bank',
+      accountType: a.accountType || (a.type === 'cash' ? 'Efectivo' : 'Caja de Ahorro'),
+      currency: a.currency === 'USD' ? 'USD' : 'BOB',
+      initialBalance: round2(Number(a.initialBalance) || 0),
+      initialBalanceAuto: a.initialBalanceAuto !== false,
+      color: a.color || '#2F7D63',
+      accountNumber: a.accountNumber || '',
+      accountLast4: a.accountLast4 || normalizeDigits(a.accountNumber).slice(-4),
+      includedInAnalysis: a.includedInAnalysis !== false,
+      lastReconciledAt: a.lastReconciledAt || null,
+    })) : [],
+    categories: Array.isArray(parsed.categories) && parsed.categories.length
+      ? parsed.categories.map((c) => ({ ...c }))
+      : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    statements: Array.isArray(parsed.statements) ? parsed.statements.map((s) => ({ ...s })) : [],
+    transactions: Array.isArray(parsed.transactions) ? parsed.transactions.map((t) => ({
+      ...t,
+      statementIds: Array.isArray(t.statementIds)
+        ? t.statementIds
+        : (t.statementId ? [t.statementId] : []),
+    })) : [],
+    settings: {
+      exchangeRate: DEFAULT_EXCHANGE_RATE,
+      lastDriveSyncAt: null,
+      autoSyncDrive: true,
+      ...(parsed.settings || {}),
+    },
+  };
+
+  if (!clean.categories.some((c) => c.id === SYSTEM_ADJUSTMENTS_ID)) {
+    const sys = DEFAULT_CATEGORIES.find((c) => c.id === SYSTEM_ADJUSTMENTS_ID);
+    if (sys) clean.categories.push({ ...sys });
+  }
+  return clean;
 }
 
 class FinanceStore {
@@ -74,49 +105,16 @@ class FinanceStore {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object') {
-          // Limpiar automáticamente datos demo viejos de v1 para no confundir con números falsos
           if ((!parsed.version || parsed.version < SCHEMA_VERSION) && parsed.isDemo === true) {
-            const clean = createBlankState();
-            this.persist(clean);
-            return clean;
+            const blank = createBlankState();
+            this.persist(blank);
+            return blank;
           }
-          parsed.version = SCHEMA_VERSION;
-          parsed.isDemo = false;
-          parsed.accounts = Array.isArray(parsed.accounts) ? parsed.accounts.map((a) => ({
-            ...a,
-            includedInAnalysis: a.includedInAnalysis !== false,
-            accountNumber: a.accountNumber || '',
-            accountLast4: a.accountLast4 || '',
-            appPatterns: Array.isArray(a.appPatterns) ? a.appPatterns : [],
-          })) : [];
-          parsed.categories = Array.isArray(parsed.categories) && parsed.categories.length
-            ? parsed.categories
-            : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
-          if (!parsed.categories.some((c) => c.id === SYSTEM_ADJUSTMENTS_ID)) {
-            parsed.categories.push(DEFAULT_CATEGORIES.find((c) => c.id === SYSTEM_ADJUSTMENTS_ID));
+          const sanitized = sanitizeLoadedState(parsed);
+          if (!parsed.version || parsed.version < SCHEMA_VERSION) {
+            this.persist(sanitized);
           }
-          parsed.bankRules = Array.isArray(parsed.bankRules) && parsed.bankRules.length
-            ? parsed.bankRules
-            : DEFAULT_BANK_RULES.map((r) => ({ ...r }));
-          parsed.rawNotifications = Array.isArray(parsed.rawNotifications) ? parsed.rawNotifications : [];
-          parsed.processedNotifIds = Array.isArray(parsed.processedNotifIds) ? parsed.processedNotifIds : [];
-          parsed.transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
-          parsed.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
-          parsed.androidSync = {
-            listenerEnabled: null,
-            lastSyncAt: null,
-            pendingAckIds: [],
-            remainingOnPhone: 0,
-            seenApps: [],
-            ...(parsed.androidSync || {}),
-          };
-          parsed.settings = {
-            exchangeRate: DEFAULT_EXCHANGE_RATE,
-            lastDriveSyncAt: null,
-            autoSyncDrive: true,
-            ...(parsed.settings || {}),
-          };
-          return parsed;
+          return sanitized;
         }
       }
     } catch (err) {
@@ -173,225 +171,380 @@ class FinanceStore {
   }
 
   /* ==========================================================================
-     Recepción de Notificaciones desde Android & Activación Selectiva
+     Motor de Extractos Bancarios (Emparejamiento, Deduplicación y Auditoría)
      ========================================================================== */
 
-  hasProcessedNotif(notifId) {
-    return Boolean(notifId && this.state.processedNotifIds.includes(notifId));
-  }
+  findMatchingAccountForStatement(parsed) {
+    if (!parsed) return null;
+    const bankAccounts = this.state.accounts.filter((a) => a.type === 'bank');
+    const stmtDigits = normalizeDigits(parsed.accountNumber);
+    const stmtLast4 = parsed.accountLast4 || stmtDigits.slice(-4);
+    const currency = parsed.currency || 'BOB';
 
-  findMatchingActiveAccount(rawNotif) {
-    const match = matchBankNotification(rawNotif, this.state.bankRules);
-    const rule = match ? match.rule : null;
-    const fullText = `${rawNotif.title || ''}\n${rawNotif.body || ''}`;
-    const acct = extractAccountNumber(fullText);
-    const last4 = acct ? acct.last4 : '';
-    const pkgLower = String(rawNotif.pkg || '').toLowerCase();
-    const appLower = String(rawNotif.app || '').toLowerCase();
-
-    const bankAccounts = this.state.accounts.filter((a) => a.type === 'bank' && a.includedInAnalysis !== false);
-    const candidates = bankAccounts.filter((acc) => {
-      if (rule && acc.matchedRuleId && acc.matchedRuleId === rule.id) return true;
-      if (acc.pkg && pkgLower && acc.pkg.toLowerCase() === pkgLower) return true;
-      return (acc.appPatterns || []).some((p) => {
-        const pat = String(p).toLowerCase().trim();
-        return pat && (pkgLower.includes(pat) || appLower.includes(pat));
-      });
-    });
-
-    if (candidates.length === 0) return null;
-    // Si el texto trae últimos 4 dígitos, exigir coincidencia exacta si alguna cuenta los define
-    if (last4) {
-      const exact = candidates.find((a) => a.accountLast4 && a.accountLast4 === last4);
+    if (stmtDigits.length >= 6) {
+      const exact = bankAccounts.find((a) => (
+        a.currency === currency
+        && normalizeDigits(a.accountNumber) === stmtDigits
+      ));
       if (exact) return exact;
-      // Si las cuentas activas de ese banco tienen accountLast4 definido pero no coincide, no mezclar otra cuenta
-      if (candidates.every((a) => Boolean(a.accountLast4))) return null;
     }
-    return candidates.find((a) => !a.accountLast4) || null;
+
+    if (stmtLast4 && parsed.bankCode && parsed.bankCode !== 'generic') {
+      const byBankAndLast4 = bankAccounts.find((a) => (
+        a.currency === currency
+        && a.bankCode === parsed.bankCode
+        && a.accountLast4 === stmtLast4
+      ));
+      if (byBankAndLast4) return byBankAndLast4;
+    }
+
+    if (stmtLast4 && stmtDigits.length < 6) {
+      const byLast4 = bankAccounts.find((a) => a.currency === currency && a.accountLast4 === stmtLast4);
+      if (byLast4) return byLast4;
+    }
+
+    return null;
   }
 
-  receiveAndroidPayload(payload) {
-    const sync = this.state.androidSync;
-    sync.listenerEnabled = Boolean(payload.listenerEnabled);
-    sync.lastSyncAt = new Date().toISOString();
-    sync.remainingOnPhone = Math.max(0, Number(payload.remaining) || 0);
-    if (Array.isArray(payload.seenApps) && payload.seenApps.length > 0) {
-      sync.seenApps = payload.seenApps;
+  _buildSuggestedAccountName(parsed) {
+    const bank = getBankMeta(parsed.bankCode);
+    const label = bank.code === 'generic' ? (parsed.bankName || 'Banco') : bank.shortCode;
+    const suffix = parsed.accountLast4 ? ` · *${parsed.accountLast4}` : '';
+    const currSuffix = parsed.currency === 'USD' ? ' ($us)' : '';
+    return `${label}${suffix}${currSuffix}`;
+  }
+
+  previewStatementImport(parsed, { targetAccountId = null } = {}) {
+    if (!parsed || !Array.isArray(parsed.transactions)) {
+      throw new Error('Extracto inválido para vista previa.');
+    }
+    const matchedAccount = targetAccountId
+      ? this.getAccountById(targetAccountId)
+      : this.findMatchingAccountForStatement(parsed);
+
+    let duplicateCount = 0;
+    let newCount = 0;
+
+    if (matchedAccount) {
+      const existingFingerprints = new Set(
+        this.state.transactions
+          .filter((t) => t.accountId === matchedAccount.id && t.fingerprint)
+          .map((t) => t.fingerprint)
+      );
+      for (const tx of parsed.transactions) {
+        if (tx.fingerprint && existingFingerprints.has(tx.fingerprint)) duplicateCount += 1;
+        else newCount += 1;
+      }
+    } else {
+      newCount = parsed.transactions.length;
     }
 
-    const ackSet = new Set(sync.pendingAckIds || []);
-    let newRawCount = 0;
-    let parsedCount = 0;
-    let quarantineCount = 0;
-    let waitingSelectionCount = 0;
+    return {
+      matchedAccount,
+      willCreateAccount: !matchedAccount,
+      suggestedAccountName: matchedAccount ? matchedAccount.name : this._buildSuggestedAccountName(parsed),
+      totalRows: parsed.transactions.length,
+      newCount,
+      duplicateCount,
+      mathAudit: parsed.mathAudit,
+    };
+  }
+
+  importStatement(parsed, { targetAccountId = null, accountName = null } = {}) {
+    if (!parsed || !Array.isArray(parsed.transactions)) {
+      throw new Error('El extracto no contiene datos válidos.');
+    }
+
+    let account = targetAccountId ? this.getAccountById(targetAccountId) : this.findMatchingAccountForStatement(parsed);
+    let createdAccount = false;
+    const bank = getBankMeta(parsed.bankCode);
+
+    if (!account) {
+      const digits = normalizeDigits(parsed.accountNumber);
+      const last4 = parsed.accountLast4 || (digits.length >= 4 ? digits.slice(-4) : digits);
+      account = {
+        id: generateId('acc'),
+        name: String(accountName || this._buildSuggestedAccountName(parsed)).trim(),
+        bankCode: parsed.bankCode || 'generic',
+        bankName: parsed.bankName || bank.name,
+        shortCode: parsed.shortCode || bank.shortCode,
+        type: 'bank',
+        accountType: parsed.accountType || 'Caja de Ahorro',
+        currency: parsed.currency === 'USD' ? 'USD' : 'BOB',
+        initialBalance: round2(parsed.openingBalance || 0),
+        initialBalanceAuto: true,
+        color: parsed.color || bank.color,
+        accountNumber: parsed.accountNumber || '',
+        accountLast4: last4,
+        includedInAnalysis: true,
+        lastReconciledAt: null,
+      };
+      this.state.accounts.push(account);
+      createdAccount = true;
+    } else {
+      if (!account.accountNumber && parsed.accountNumber) account.accountNumber = parsed.accountNumber;
+      if (!account.accountLast4 && parsed.accountLast4) account.accountLast4 = parsed.accountLast4;
+      if (account.bankCode === 'generic' && parsed.bankCode && parsed.bankCode !== 'generic') {
+        account.bankCode = parsed.bankCode;
+        account.bankName = parsed.bankName;
+        account.shortCode = parsed.shortCode;
+        account.color = parsed.color;
+      }
+    }
+
+    const existingStmt = this.state.statements.find(
+      (s) => s.accountId === account.id && s.statementKey === parsed.statementKey
+    );
+    const statementId = existingStmt ? existingStmt.id : generateId('stmt');
+
+    const byFingerprint = new Map();
+    for (const tx of this.state.transactions) {
+      if (tx.accountId === account.id && tx.fingerprint) {
+        byFingerprint.set(tx.fingerprint, tx);
+      }
+    }
+
+    let importedCount = 0;
     let duplicateCount = 0;
+    const nowIso = new Date().toISOString();
 
-    for (const item of payload.items || []) {
-      const id = item && item.id ? String(item.id) : '';
-      if (!id) continue;
-      ackSet.add(id);
-
-      if (this.hasProcessedNotif(id)) {
+    for (const row of parsed.transactions) {
+      const fp = row.fingerprint || '';
+      if (fp && byFingerprint.has(fp)) {
+        const existingTx = byFingerprint.get(fp);
+        if (!Array.isArray(existingTx.statementIds)) {
+          existingTx.statementIds = existingTx.statementId ? [existingTx.statementId] : [];
+        }
+        if (!existingTx.statementIds.includes(statementId)) {
+          existingTx.statementIds.push(statementId);
+        }
         duplicateCount += 1;
         continue;
       }
 
-      const cleanRaw = {
-        id,
-        pkg: String(item.pkg || ''),
-        app: String(item.app || item.pkg || 'App bancaria'),
-        title: String(item.title || ''),
-        body: String(item.body || ''),
-        at: Number(item.at) || Date.now(),
-        status: 'pending_selection',
-        accountId: null,
-        receivedAt: new Date().toISOString(),
+      const tx = {
+        id: generateId('tx'),
+        accountId: account.id,
+        bankName: parsed.bankName || account.bankName,
+        date: row.date,
+        dateKey: row.dateKey,
+        amount: round2(row.amount),
+        currency: account.currency,
+        direction: row.direction === 'credit' ? 'credit' : 'debit',
+        runningBalance: row.runningBalance !== null && row.runningBalance !== undefined ? round2(row.runningBalance) : null,
+        glosa: String(row.glosa || 'Movimiento bancario').trim(),
+        channel: String(row.channel || '').trim(),
+        location: String(row.location || '').trim(),
+        txRef: String(row.txRef || '').trim(),
+        note: '',
+        status: 'pending',
+        kind: 'normal',
+        categoryId: null,
+        splits: null,
+        transferGroupId: null,
+        targetAccountId: null,
+        isAtmWithdrawal: Boolean(row.isAtmWithdrawal),
+        source: 'statement',
+        statementId,
+        statementIds: [statementId],
+        fingerprint: fp,
+        createdAt: nowIso,
       };
-
-      this.state.processedNotifIds.push(id);
-      this.state.rawNotifications.unshift(cleanRaw);
-      newRawCount += 1;
-
-      const matchedAcc = this.findMatchingActiveAccount(cleanRaw);
-      if (matchedAcc) {
-        const res = parseBankNotification(cleanRaw, this.state.bankRules, matchedAcc);
-        cleanRaw.accountId = matchedAcc.id;
-        if (res.status === 'parsed') {
-          cleanRaw.status = 'parsed';
-          this.state.transactions.unshift(res.transaction);
-          parsedCount += 1;
-        } else {
-          cleanRaw.status = 'quarantine';
-          this.state.quarantine.unshift(res.quarantineItem);
-          quarantineCount += 1;
-        }
-      } else {
-        waitingSelectionCount += 1;
-      }
+      this.state.transactions.push(tx);
+      if (fp) byFingerprint.set(fp, tx);
+      importedCount += 1;
     }
 
-    sync.pendingAckIds = Array.from(ackSet).slice(-120);
-    this.notify();
-    return {
-      newRawCount,
-      parsedCount,
-      quarantineCount,
-      waitingSelectionCount,
+    const stmtRecord = {
+      id: statementId,
+      statementKey: parsed.statementKey,
+      accountId: account.id,
+      fileName: parsed.fileName || 'extracto',
+      format: parsed.format || 'generic_pdf',
+      bankCode: parsed.bankCode || account.bankCode,
+      bankName: parsed.bankName || account.bankName,
+      accountNumber: parsed.accountNumber || account.accountNumber,
+      currency: account.currency,
+      periodLabel: parsed.periodLabel || '',
+      periodStart: parsed.periodStart || '',
+      periodEnd: parsed.periodEnd || '',
+      openingBalance: round2(parsed.openingBalance || 0),
+      calculatedClosingBalance: round2(parsed.calculatedClosingBalance || 0),
+      declaredClosingBalance: round2(parsed.declaredClosingBalance || 0),
+      declaredLiveBalance: parsed.declaredLiveBalance ?? null,
+      totalCredits: round2(parsed.mathAudit?.totalCredits || 0),
+      totalDebits: round2(parsed.mathAudit?.totalDebits || 0),
+      txCount: parsed.transactions.length,
+      importedCount,
       duplicateCount,
-      remainingOnPhone: sync.remainingOnPhone,
+      mathVerified: Boolean(parsed.mathAudit?.verified),
+      discrepancy: round2(parsed.mathAudit?.discrepancy || 0),
+      verifiedRowsCount: parsed.mathAudit?.verifiedRowsCount || 0,
+      rowMismatchCount: Array.isArray(parsed.mathAudit?.rowMismatches) ? parsed.mathAudit.rowMismatches.length : 0,
+      importedAt: nowIso,
     };
-  }
 
-  getDiscoveredAccountGroups() {
-    const pendingRaw = this.state.rawNotifications.filter((r) => r.status === 'pending_selection');
-    return groupDiscoveredNotificationAccounts(pendingRaw, this.state.bankRules);
-  }
-
-  /**
-   * Activa únicamente los grupos (Banco/App + N° de cuenta + Moneda) marcados por el usuario
-   * e ingresa todas sus notificaciones crudas a la Bandeja (sin ocultar ninguna).
-   */
-  activateDiscoveredGroups(selectedGroups) {
-    if (!Array.isArray(selectedGroups) || selectedGroups.length === 0) {
-      throw new Error('Marca al menos una cuenta para analizar.');
-    }
-    const createdOrEnabledAccountIds = [];
-    let parsedCount = 0;
-    let quarantineCount = 0;
-
-    for (const g of selectedGroups) {
-      let acc = this.state.accounts.find(
-        (a) => a.type === 'bank' &&
-          a.currency === g.currency &&
-          ((a.matchedRuleId && g.matchedRuleId && a.matchedRuleId === g.matchedRuleId) || (a.pkg && g.pkg && a.pkg === g.pkg)) &&
-          (a.accountLast4 || '') === (g.accountLast4 || '')
-      );
-
-      if (!acc) {
-        const displayLabel = g.accountNumber
-          ? `${g.bankName} · ${g.accountNumber}`
-          : g.bankName;
-        const shortCode = g.bankName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase().slice(0, 4) || 'BK';
-        acc = {
-          id: generateId('acc'),
-          name: displayLabel,
-          bankName: g.bankName,
-          shortCode,
-          type: 'bank',
-          currency: g.currency === 'USD' ? 'USD' : 'BOB',
-          initialBalance: 0,
-          color: g.color || '#356E9E',
-          accountNumber: g.accountNumber || '',
-          accountLast4: g.accountLast4 || '',
-          matchedRuleId: g.matchedRuleId || null,
-          pkg: g.pkg || '',
-          appPatterns: [g.pkg, g.app].filter(Boolean),
-          includedInAnalysis: true,
-          lastReconciledAt: null,
-        };
-        this.state.accounts.push(acc);
-      } else {
-        acc.includedInAnalysis = true;
-      }
-
-      if (!createdOrEnabledAccountIds.includes(acc.id)) {
-        createdOrEnabledAccountIds.push(acc.id);
-      }
-
-      // Asegurar que exista regla si era una app bancaria nueva
-      if (!g.matchedRuleId && g.pkg) {
-        const existsRule = this.state.bankRules.some((r) => (r.appPatterns || []).some((p) => p.toLowerCase() === g.pkg.toLowerCase()));
-        if (!existsRule) {
-          this.state.bankRules.push({
-            id: generateId('rule'),
-            name: g.bankName,
-            color: g.color || '#356E9E',
-            appPatterns: [g.pkg],
-            debitKeywords: ['débito', 'debito', 'retiro', 'compra', 'pago', 'consumo', 'cargo'],
-            creditKeywords: ['abono', 'depósito', 'deposito', 'ingreso', 'recibiste', 'acredit'],
-            atmKeywords: ['cajero', 'atm', 'retiro en efectivo'],
-            amountRegex: '(?:monto|importe|total|valor|por)?\\s*:?\\s*(Bs\\.?|BOB|USD|\\$us|US\\$|\\$)\\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)',
-            glosaRegex: '(?:glosa|concepto|detalle|descripción|descripcion|comercio|referencia)\\s*[:\\-]\\s*([^\\n\\r]{2,120})',
-            enabled: true,
-          });
-        }
-      }
-
-      const idSet = new Set(g.notifIds || []);
-      for (const raw of this.state.rawNotifications) {
-        if (raw.status !== 'pending_selection' || !idSet.has(raw.id)) continue;
-        const res = parseBankNotification(raw, this.state.bankRules, acc);
-        raw.accountId = acc.id;
-        if (res.status === 'parsed') {
-          raw.status = 'parsed';
-          this.state.transactions.unshift(res.transaction);
-          parsedCount += 1;
-        } else {
-          raw.status = 'quarantine';
-          this.state.quarantine.unshift(res.quarantineItem);
-          quarantineCount += 1;
-        }
-      }
+    if (existingStmt) {
+      const idx = this.state.statements.findIndex((s) => s.id === existingStmt.id);
+      this.state.statements[idx] = { ...stmtRecord, importedCount: existingStmt.importedCount + importedCount };
+    } else {
+      this.state.statements.push(stmtRecord);
     }
 
+    this.recomputeAccountAnchor(account.id);
+    const continuity = this.getAccountStatementContinuity(account.id);
     this.notify();
+
     return {
-      accountIds: createdOrEnabledAccountIds,
-      parsedCount,
-      quarantineCount,
+      statement: stmtRecord,
+      account,
+      createdAccount,
+      importedCount,
+      duplicateCount,
+      continuityWarnings: continuity.gaps,
+      newBalance: this.getAccountBalance(account.id),
     };
+  }
+
+  recomputeAccountAnchor(accountId) {
+    const acc = this.getAccountById(accountId);
+    if (!acc || acc.type === 'cash' || acc.initialBalanceAuto === false) return;
+    const stmts = this.getStatementsForAccount(accountId);
+    if (stmts.length === 0) {
+      acc.initialBalance = 0;
+      return;
+    }
+    const earliest = stmts[0];
+    if (Number.isFinite(Number(earliest.openingBalance))) {
+      acc.initialBalance = round2(earliest.openingBalance);
+    }
+  }
+
+  deleteStatement(statementId) {
+    const stmt = this.state.statements.find((s) => s.id === statementId);
+    if (!stmt) return false;
+    const accountId = stmt.accountId;
+
+    this.state.statements = this.state.statements.filter((s) => s.id !== statementId);
+
+    const keep = [];
+    for (const tx of this.state.transactions) {
+      if (tx.source !== 'statement') {
+        keep.push(tx);
+        continue;
+      }
+      const ids = Array.isArray(tx.statementIds) ? tx.statementIds : (tx.statementId ? [tx.statementId] : []);
+      if (!ids.includes(statementId)) {
+        keep.push(tx);
+        continue;
+      }
+      const remaining = ids.filter((id) => id !== statementId);
+      if (remaining.length > 0) {
+        tx.statementIds = remaining;
+        if (tx.statementId === statementId) tx.statementId = remaining[0];
+        keep.push(tx);
+      } else if (tx.transferGroupId) {
+        this._unlinkTransferPartner(tx);
+      }
+    }
+    this.state.transactions = keep;
+
+    this.recomputeAccountAnchor(accountId);
+    this.notify();
+    return true;
+  }
+
+  getStatementsForAccount(accountId = 'active') {
+    let list;
+    if (!accountId || accountId === 'all') {
+      list = this.state.statements.slice();
+    } else if (accountId === 'active') {
+      const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
+      list = this.state.statements.filter((s) => activeIds.has(s.accountId));
+    } else {
+      list = this.state.statements.filter((s) => s.accountId === accountId);
+    }
+    return list.sort((a, b) => {
+      const ka = a.periodStart || a.importedAt || '';
+      const kb = b.periodStart || b.importedAt || '';
+      if (ka !== kb) return ka.localeCompare(kb);
+      const ea = a.periodEnd || '';
+      const eb = b.periodEnd || '';
+      return ea.localeCompare(eb);
+    });
+  }
+
+  getAccountStatementContinuity(accountId) {
+    const stmts = this.getStatementsForAccount(accountId);
+    const gaps = [];
+    for (let i = 1; i < stmts.length; i += 1) {
+      const prev = stmts[i - 1];
+      const curr = stmts[i];
+      const expectedOpening = round2(prev.calculatedClosingBalance);
+      const actualOpening = round2(curr.openingBalance);
+      const diff = round2(actualOpening - expectedOpening);
+      if (Math.abs(diff) > 0.01) {
+        gaps.push({
+          fromStatement: prev,
+          toStatement: curr,
+          expectedOpening,
+          actualOpening,
+          difference: diff,
+        });
+      }
+    }
+    return { hasGaps: gaps.length > 0, gaps };
+  }
+
+  getAllContinuityWarnings() {
+    const all = [];
+    for (const acc of this.getActiveAccounts()) {
+      if (acc.type !== 'bank') continue;
+      const c = this.getAccountStatementContinuity(acc.id);
+      for (const gap of c.gaps) all.push({ account: acc, ...gap });
+    }
+    return all;
   }
 
   /* ==========================================================================
-     Cuentas, Activación Selectiva y Resumen Matemático Transparente
+     Cuentas, Saldos Exactos y Resumen Matemático
      ========================================================================== */
+
+  getAccountById(accountId) {
+    return this.state.accounts.find((a) => a.id === accountId) || null;
+  }
 
   getActiveAccounts() {
     return this.state.accounts.filter((a) => a.includedInAnalysis !== false);
   }
 
-  getAccountById(accountId) {
-    return this.state.accounts.find((a) => a.id === accountId) || null;
+  getCashWallet() {
+    return this.state.accounts.find((a) => a.type === 'cash') || null;
+  }
+
+  ensureCashWallet() {
+    let wallet = this.getCashWallet();
+    if (wallet) return wallet;
+    wallet = {
+      id: generateId('acc'),
+      name: 'Efectivo',
+      bankCode: 'cash',
+      bankName: 'Efectivo',
+      shortCode: 'EF',
+      type: 'cash',
+      accountType: 'Efectivo',
+      currency: 'BOB',
+      initialBalance: 0,
+      initialBalanceAuto: false,
+      color: '#B8843B',
+      accountNumber: '',
+      accountLast4: '',
+      includedInAnalysis: true,
+      lastReconciledAt: null,
+    };
+    this.state.accounts.push(wallet);
+    this.notify();
+    return wallet;
   }
 
   toggleAccountAnalysis(accountId, included) {
@@ -402,51 +555,16 @@ class FinanceStore {
     return acc;
   }
 
-  getCashWallet() {
-    return this.state.accounts.find((a) => a.type === 'cash') || null;
-  }
-
-  ensureCashWallet() {
-    const existing = this.getCashWallet();
-    if (existing) {
-      if (existing.includedInAnalysis === false) {
-        existing.includedInAnalysis = true;
-        this.notify();
-      }
-      return existing;
-    }
-    const wallet = {
-      id: 'acc_cash_bob',
-      name: 'Billetera de Efectivo',
-      bankName: 'Efectivo',
-      shortCode: 'EF',
-      type: 'cash',
-      currency: 'BOB',
-      initialBalance: 0,
-      color: '#A87B3C',
-      accountNumber: '',
-      accountLast4: '',
-      matchedRuleId: null,
-      pkg: '',
-      appPatterns: [],
-      includedInAnalysis: true,
-      lastReconciledAt: null,
-    };
-    this.state.accounts.push(wallet);
-    this.notify();
-    return wallet;
-  }
-
   getAccountBalance(accountId) {
     const acc = this.getAccountById(accountId);
     if (!acc) return 0;
-    let balance = Number(acc.initialBalance) || 0;
+    let bal = Number(acc.initialBalance) || 0;
     for (const tx of this.state.transactions) {
       if (tx.accountId !== accountId) continue;
-      const amt = Number(tx.amount) || 0;
-      balance += tx.direction === 'credit' ? amt : -amt;
+      if (tx.direction === 'credit') bal += Number(tx.amount) || 0;
+      else bal -= Number(tx.amount) || 0;
     }
-    return round2(balance);
+    return round2(bal);
   }
 
   getTotalPatrimonioBOB() {
@@ -459,48 +577,68 @@ class FinanceStore {
   }
 
   getAccountSummary(accountId) {
-    const isActiveGroup = !accountId || accountId === 'active';
     const rate = this.state.settings.exchangeRate || DEFAULT_EXCHANGE_RATE;
-    const targetAccs = isActiveGroup ? this.getActiveAccounts() : [this.getAccountById(accountId)].filter(Boolean);
-    const idSet = new Set(targetAccs.map((a) => a.id));
-    const singleCurrency = targetAccs.length === 1 ? targetAccs[0].currency : 'BOB';
+    if (!accountId || accountId === 'active') {
+      const active = this.getActiveAccounts();
+      const activeIds = new Set(active.map((a) => a.id));
+      let initialBalance = 0;
+      let creditSum = 0; let debitSum = 0;
+      let creditCount = 0; let debitCount = 0;
+      let pendingCount = 0; let classifiedCount = 0;
 
-    let initialBalance = 0;
-    for (const a of targetAccs) {
-      initialBalance += singleCurrency === 'BOB' ? toBOB(a.initialBalance, a.currency, rate) : (Number(a.initialBalance) || 0);
+      for (const acc of active) initialBalance += toBOB(acc.initialBalance, acc.currency, rate);
+      for (const tx of this.state.transactions) {
+        if (!activeIds.has(tx.accountId)) continue;
+        const val = toBOB(tx.amount, tx.currency, rate);
+        if (tx.direction === 'credit') { creditSum += val; creditCount += 1; }
+        else { debitSum += val; debitCount += 1; }
+        if (tx.status === 'pending') pendingCount += 1;
+        else classifiedCount += 1;
+      }
+      return {
+        isCombined: true,
+        currency: 'BOB',
+        initialBalance: round2(initialBalance),
+        creditSum: round2(creditSum),
+        debitSum: round2(debitSum),
+        creditCount,
+        debitCount,
+        totalCount: creditCount + debitCount,
+        pendingCount,
+        classifiedCount,
+        balance: round2(initialBalance + creditSum - debitSum),
+      };
     }
 
-    let creditCount = 0;
-    let debitCount = 0;
-    let creditSum = 0;
-    let debitSum = 0;
-    let pendingCount = 0;
-    let classifiedCount = 0;
-
+    const acc = this.getAccountById(accountId);
+    if (!acc) {
+      return {
+        isCombined: false, currency: 'BOB', initialBalance: 0, creditSum: 0, debitSum: 0,
+        creditCount: 0, debitCount: 0, totalCount: 0, pendingCount: 0, classifiedCount: 0, balance: 0,
+      };
+    }
+    let creditSum = 0; let debitSum = 0;
+    let creditCount = 0; let debitCount = 0;
+    let pendingCount = 0; let classifiedCount = 0;
     for (const tx of this.state.transactions) {
-      if (!idSet.has(tx.accountId)) continue;
-      const val = singleCurrency === 'BOB' ? toBOB(tx.amount, tx.currency, rate) : (Number(tx.amount) || 0);
-      if (tx.direction === 'credit') { creditCount += 1; creditSum += val; }
-      else { debitCount += 1; debitSum += val; }
+      if (tx.accountId !== accountId) continue;
+      if (tx.direction === 'credit') { creditSum += Number(tx.amount) || 0; creditCount += 1; }
+      else { debitSum += Number(tx.amount) || 0; debitCount += 1; }
       if (tx.status === 'pending') pendingCount += 1;
       else classifiedCount += 1;
     }
-
-    const quarantineCount = this.state.quarantine.filter((q) => idSet.has(q.accountId)).length;
-    initialBalance = round2(initialBalance);
-    creditSum = round2(creditSum);
-    debitSum = round2(debitSum);
+    const initialBalance = round2(Number(acc.initialBalance) || 0);
     return {
-      currency: singleCurrency,
+      isCombined: false,
+      currency: acc.currency,
       initialBalance,
+      creditSum: round2(creditSum),
+      debitSum: round2(debitSum),
       creditCount,
-      creditSum,
       debitCount,
-      debitSum,
       totalCount: creditCount + debitCount,
       pendingCount,
       classifiedCount,
-      quarantineCount,
       balance: round2(initialBalance + creditSum - debitSum),
     };
   }
@@ -517,14 +655,6 @@ class FinanceStore {
       .sort((a, b) => new Date(b.date) - new Date(a.date));
   }
 
-  getQuarantineForAccount(accountId) {
-    if (!accountId || accountId === 'active') {
-      const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
-      return this.state.quarantine.filter((q) => !q.accountId || activeIds.has(q.accountId));
-    }
-    return this.state.quarantine.filter((q) => q.accountId === accountId);
-  }
-
   getPendingTransactions() {
     const activeIds = new Set(this.getActiveAccounts().map((a) => a.id));
     return this.state.transactions
@@ -535,23 +665,23 @@ class FinanceStore {
   addAccount({ name, type = 'bank', currency = 'BOB', initialBalance = 0, color = '#2F7D63', accountNumber = '' }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Ingresa un nombre para la cuenta.');
-    const digits = String(accountNumber || '').replace(/\D/g, '');
+    const digits = normalizeDigits(accountNumber);
     const last4 = digits.length >= 4 ? digits.slice(-4) : digits;
     const shortCode = cleanName.split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase().slice(0, 4) || 'CT';
     const acc = {
       id: generateId('acc'),
       name: cleanName,
+      bankCode: type === 'cash' ? 'cash' : 'generic',
       bankName: cleanName,
       shortCode,
       type: type === 'cash' ? 'cash' : 'bank',
+      accountType: type === 'cash' ? 'Efectivo' : 'Caja de Ahorro',
       currency: currency === 'USD' ? 'USD' : 'BOB',
       initialBalance: round2(Number(initialBalance) || 0),
+      initialBalanceAuto: false,
       color,
       accountNumber: accountNumber ? String(accountNumber).trim() : '',
       accountLast4: last4,
-      matchedRuleId: null,
-      pkg: '',
-      appPatterns: [],
       includedInAnalysis: true,
       lastReconciledAt: null,
     };
@@ -564,7 +694,10 @@ class FinanceStore {
     const acc = this.getAccountById(accountId);
     if (!acc) return null;
     Object.assign(acc, patch);
-    if (patch.initialBalance !== undefined) acc.initialBalance = round2(Number(patch.initialBalance) || 0);
+    if (patch.initialBalance !== undefined) {
+      acc.initialBalance = round2(Number(patch.initialBalance) || 0);
+      if (patch.initialBalanceAuto === undefined) acc.initialBalanceAuto = false;
+    }
     this.notify();
     return acc;
   }
@@ -638,13 +771,13 @@ class FinanceStore {
 
     const counterpart = {
       id: generateId('tx'),
-      messageId: null,
       accountId: targetAcc.id,
       bankName: targetAcc.name,
       date: tx.date,
       amount: counterpartAmount,
       currency: targetAcc.currency,
       direction: isFromDebit ? 'credit' : 'debit',
+      runningBalance: null,
       glosa: tx.isAtmWithdrawal
         ? `Ingreso desde retiro cajero (${originAcc ? originAcc.name : tx.bankName})`
         : `${isFromDebit ? 'Transferencia recibida de' : 'Transferencia enviada a'} ${originAcc ? originAcc.name : tx.bankName}`,
@@ -657,7 +790,8 @@ class FinanceStore {
       targetAccountId: tx.accountId,
       isAtmWithdrawal: false,
       source: 'transfer_auto',
-      rawSnippet: '',
+      statementId: null,
+      statementIds: [],
       createdAt: new Date().toISOString(),
     };
 
@@ -718,13 +852,13 @@ class FinanceStore {
     if (!categoryId) throw new Error('Selecciona una categoría.');
     const tx = {
       id: generateId('tx'),
-      messageId: null,
       accountId: acc.id,
       bankName: acc.type === 'cash' ? 'Efectivo' : acc.name,
       date: date ? new Date(date).toISOString() : new Date().toISOString(),
       amount: num,
       currency: acc.currency,
       direction,
+      runningBalance: null,
       glosa: String(glosa || 'Movimiento manual').trim(),
       note: String(note || '').trim(),
       status: 'classified',
@@ -735,60 +869,13 @@ class FinanceStore {
       targetAccountId: null,
       isAtmWithdrawal: false,
       source: 'manual',
-      rawSnippet: '',
+      statementId: null,
+      statementIds: [],
       createdAt: new Date().toISOString(),
     };
     this.state.transactions.unshift(tx);
     this.notify();
     return tx;
-  }
-
-  resolveQuarantine(qId, { accountId, amount, currency = 'BOB', direction = 'debit', isAtmWithdrawal = false, glosa = '' }) {
-    const idx = this.state.quarantine.findIndex((q) => q.id === qId);
-    if (idx === -1) throw new Error('Elemento de cuarentena no encontrado.');
-    const q = this.state.quarantine[idx];
-    const num = round2(Number(amount));
-    if (!Number.isFinite(num) || num <= 0) throw new Error('Ingresa un monto mayor a 0.');
-    const acc = this.getAccountById(accountId) || this.state.accounts[0];
-    if (!acc) throw new Error('Activa o crea una cuenta antes de resolver.');
-    const tx = {
-      id: generateId('tx'),
-      messageId: q.messageId,
-      accountId: acc.id,
-      bankName: q.bankName || acc.name,
-      date: q.date || new Date().toISOString(),
-      amount: num,
-      currency: currency || acc.currency,
-      direction: direction === 'credit' ? 'credit' : 'debit',
-      glosa: String(glosa || q.notifTitle || 'Movimiento rescatado').trim(),
-      note: '',
-      status: 'pending',
-      kind: 'normal',
-      categoryId: null,
-      splits: null,
-      transferGroupId: null,
-      targetAccountId: null,
-      isAtmWithdrawal: Boolean(isAtmWithdrawal),
-      source: 'quarantine_resolved',
-      notifId: q.messageId,
-      notifPkg: q.notifPkg || '',
-      notifApp: q.notifApp || '',
-      notifTitle: q.notifTitle || '',
-      notifBody: q.rawBody || '',
-      detectedAccountNumber: q.detectedAccountNumber || '',
-      detectedAccountLast4: q.detectedAccountLast4 || '',
-      rawSnippet: String(q.rawBody || '').slice(0, 260),
-      createdAt: new Date().toISOString(),
-    };
-    this.state.quarantine.splice(idx, 1);
-    this.state.transactions.unshift(tx);
-    this.notify();
-    return tx;
-  }
-
-  dismissQuarantine(qId) {
-    this.state.quarantine = this.state.quarantine.filter((q) => q.id !== qId);
-    this.notify();
   }
 
   reconcileAccount(accountId, realBalance, note = '') {
@@ -805,13 +892,13 @@ class FinanceStore {
     if (delta !== 0) {
       adjustmentTx = {
         id: generateId('tx'),
-        messageId: null,
         accountId: acc.id,
         bankName: acc.name,
         date: nowIso,
         amount: Math.abs(delta),
         currency: acc.currency,
         direction: delta > 0 ? 'credit' : 'debit',
+        runningBalance: null,
         glosa: delta > 0 ? 'Ajuste por conciliación (intereses / saldo a favor)' : 'Ajuste por conciliación (comisión / gasto no registrado)',
         note: String(note || `Saldo anterior: ${current.toFixed(2)} → real: ${target.toFixed(2)}`).trim(),
         status: 'classified',
@@ -822,7 +909,8 @@ class FinanceStore {
         targetAccountId: null,
         isAtmWithdrawal: false,
         source: 'reconciliation',
-        rawSnippet: '',
+        statementId: null,
+        statementIds: [],
         createdAt: nowIso,
       };
       this.state.transactions.unshift(adjustmentTx);
@@ -830,6 +918,10 @@ class FinanceStore {
     this.notify();
     return { previousBalance: current, realBalance: target, delta, adjustmentTx };
   }
+
+  /* ==========================================================================
+     Árbol Infinito de Categorías
+     ========================================================================== */
 
   addCategory({ name, parentId = null, type = 'expense', color = '#2F7D63' }) {
     const cleanName = String(name || '').trim();
@@ -867,34 +959,6 @@ class FinanceStore {
       if (Array.isArray(tx.splits)) for (const s of tx.splits) if (s.categoryId === cat.id) s.categoryId = fallbackId;
     }
     this.state.categories = this.state.categories.filter((c) => c.id !== cat.id);
-    this.notify();
-  }
-
-  saveBankRule(ruleData) {
-    const cleanName = String(ruleData.name || '').trim();
-    if (!cleanName) throw new Error('Ingresa el nombre del banco o app.');
-    const toList = (val) => Array.isArray(val) ? val.map((v) => String(v).trim()).filter(Boolean) : String(val || '').split(',').map((v) => v.trim()).filter(Boolean);
-    const normalized = {
-      id: ruleData.id || generateId('rule'),
-      name: cleanName,
-      color: ruleData.color || '#356E9E',
-      appPatterns: toList(ruleData.appPatterns),
-      debitKeywords: toList(ruleData.debitKeywords),
-      creditKeywords: toList(ruleData.creditKeywords),
-      atmKeywords: toList(ruleData.atmKeywords),
-      amountRegex: String(ruleData.amountRegex || '').trim(),
-      glosaRegex: String(ruleData.glosaRegex || '').trim(),
-      enabled: ruleData.enabled !== false,
-    };
-    const idx = this.state.bankRules.findIndex((r) => r.id === normalized.id);
-    if (idx >= 0) this.state.bankRules[idx] = normalized;
-    else this.state.bankRules.push(normalized);
-    this.notify();
-    return normalized;
-  }
-
-  deleteBankRule(ruleId) {
-    this.state.bankRules = this.state.bankRules.filter((r) => r.id !== ruleId);
     this.notify();
   }
 
@@ -1001,26 +1065,8 @@ class FinanceStore {
     if (!parsed || !Array.isArray(parsed.accounts) || !Array.isArray(parsed.transactions)) {
       throw new Error('El archivo JSON no tiene el formato válido de Finanzas.');
     }
-    parsed.version = SCHEMA_VERSION;
-    parsed.isDemo = false;
-    parsed.accounts = parsed.accounts.map((a) => ({ ...a, includedInAnalysis: a.includedInAnalysis !== false }));
-    if (!Array.isArray(parsed.categories) || !parsed.categories.length) parsed.categories = DEFAULT_CATEGORIES;
-    if (!parsed.categories.some((c) => c.id === SYSTEM_ADJUSTMENTS_ID)) {
-      parsed.categories.push(DEFAULT_CATEGORIES.find((c) => c.id === SYSTEM_ADJUSTMENTS_ID));
-    }
-    parsed.rawNotifications = Array.isArray(parsed.rawNotifications) ? parsed.rawNotifications : [];
-    parsed.processedNotifIds = Array.isArray(parsed.processedNotifIds) ? parsed.processedNotifIds : [];
-    parsed.quarantine = Array.isArray(parsed.quarantine) ? parsed.quarantine : [];
-    parsed.bankRules = Array.isArray(parsed.bankRules) ? parsed.bankRules : DEFAULT_BANK_RULES;
-    parsed.androidSync = {
-      listenerEnabled: null,
-      lastSyncAt: null,
-      pendingAckIds: [],
-      remainingOnPhone: 0,
-      seenApps: [],
-      ...(parsed.androidSync || {}),
-    };
-    this.replaceState(parsed, { fromRemote });
+    const sanitized = sanitizeLoadedState(parsed);
+    this.replaceState(sanitized, { fromRemote });
   }
 }
 

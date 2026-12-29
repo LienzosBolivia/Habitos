@@ -1,9 +1,15 @@
 /**
- * ui-views.js — Vistas de Finanzas: Cuarentena, Cuentas (con interruptor Incluir en análisis),
- * Árbol/Treemap/Sankey, Movimientos y Ajustes (puente Android v2.2.0 + Drive + Probador).
+ * ui-views.js — Vistas de Finanzas:
+ *   - Modal de subida y auditoría matemática de extractos (PDF / CSV)
+ *   - Extractos (listado cronológico por cuenta, alertas de brechas, eliminación)
+ *   - Cuentas (con interruptor Incluir en análisis y conciliación)
+ *   - Árbol y Análisis (Treemap zoomable, Sankey, Editor de árbol infinito)
+ *   - Movimientos (libro mayor filtrable)
+ *   - Ajustes (Google Drive backup aislado, tipo de cambio USD, JSON, limpieza)
  */
 
-import { APK_URL, buildAndroidSetupUri, buildAndroidSyncUri, launchAndroidUri } from './android-bridge.js';
+import { renderSankey, renderTreemap } from './charts.js';
+import { getAuthState, pullFinanzasFromDrive, pushFinanzasToDrive, requestBitacoraDriveAuth } from './drive-sync.js';
 import {
   buildCategoryTree,
   escapeHtml,
@@ -17,91 +23,350 @@ import {
   toBOB,
   toInputDateTime,
 } from './models.js';
-import { parseBankNotification } from './parser.js';
-import { renderSankey, renderTreemap } from './charts.js';
-import { getAuthState, pullFinanzasFromDrive, pushFinanzasToDrive, requestBitacoraDriveAuth } from './drive-sync.js';
+import { parseBankStatement } from './parser.js';
+import { readStatementFile } from './pdf-reader.js';
 import { store } from './store.js';
 import { buildCategorySelectOptions, openClassificationDrawer } from './ui-inbox.js';
 
-export function renderQuarantineView(container, ctx) {
-  const items = store.state.quarantine;
-  const listHtml = items.length
-    ? items.map((q) => {
-        const p = q.partial || {};
-        const accOpts = store.state.accounts.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === (q.accountId || p.accountId) ? 'selected' : ''}>${escapeHtml(a.name)} (${a.currency})</option>`).join('');
+function bindDropzone(zone, input, onFiles) {
+  if (!zone || !input) return;
+  input.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    input.value = '';
+    if (files.length > 0) onFiles(files);
+  });
+  zone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    zone.classList.add('is-dragover');
+  });
+  zone.addEventListener('dragleave', () => zone.classList.remove('is-dragover'));
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    zone.classList.remove('is-dragover');
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) onFiles(files);
+  });
+}
+
+/* ============================================================================
+   Modal de Subida y Auditoría Matemática de Extractos (PDF / CSV)
+   ============================================================================ */
+
+export function openStatementUploadModal(ctx, initialFiles = null) {
+  const entries = [];
+  let parsing = false;
+  let globalError = '';
+
+  const renderModal = () => {
+    const selectedCount = entries.filter((e) => e.ok && e.selected).length;
+    const listHtml = entries.map((item, idx) => {
+      if (!item.ok) {
         return `
-          <article class="fin-quarantine-card">
-            <div class="fin-quarantine-head">
-              <div>
-                <h3>${escapeHtml(q.bankName)} — ${escapeHtml(q.notifTitle || 'Notificación')}</h3>
-                <div class="fin-quarantine-meta">App: ${escapeHtml(q.notifApp || q.bankName)} (<span class="fin-mono">${escapeHtml(q.notifPkg || '—')}</span>) · ${escapeHtml(formatDateTime(q.date))} ${q.detectedAccountNumber ? `· <span class="fin-chip fin-chip-neutral fin-mono">${escapeHtml(q.detectedAccountNumber)}</span>` : ''}</div>
-              </div>
-              <span class="fin-chip fin-chip-amber">Requiere revisión</span>
+          <div class="fin-preview-card is-error">
+            <div class="fin-preview-top">
+              <strong>${escapeHtml(item.fileName)}</strong>
+              <span class="fin-math-badge warn">Error de lectura</span>
             </div>
-            <div class="fin-quarantine-body">
-              <div>
-                <div class="fin-label" style="margin-bottom:5px;">Motivo</div>
-                <p style="margin:0 0 10px;font-size:12.5px;color:var(--fin-amber);">${escapeHtml(q.failureReason)}</p>
-                <div class="fin-label" style="margin-bottom:5px;">Texto original de la notificación</div>
-                <div class="fin-raw-email">${escapeHtml(q.rawBody)}</div>
-              </div>
-              <form class="fin-quar-form" data-fin-q-id="${escapeHtml(q.id)}">
-                <div class="fin-form-row">
-                  <div class="fin-form-group"><label class="fin-label">Cuenta</label><select name="accountId" class="fin-select">${accOpts || '<option value="">Sin cuentas</option>'}</select></div>
-                  <div class="fin-form-group"><label class="fin-label">Operación</label>
-                    <select name="direction" class="fin-select">
-                      <option value="debit" ${p.direction !== 'credit' ? 'selected' : ''}>Débito (-)</option>
-                      <option value="credit" ${p.direction === 'credit' ? 'selected' : ''}>Abono (+)</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="fin-form-row">
-                  <div class="fin-form-group"><label class="fin-label">Monto</label><input type="number" step="0.01" min="0.01" name="amount" class="fin-input fin-mono" required value="${p.amount ?? ''}" placeholder="110.00" /></div>
-                  <div class="fin-form-group"><label class="fin-label">Moneda</label>
-                    <select name="currency" class="fin-select">
-                      <option value="BOB" ${p.currency !== 'USD' ? 'selected' : ''}>Bs (BOB)</option>
-                      <option value="USD" ${p.currency === 'USD' ? 'selected' : ''}>$us (USD)</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="fin-form-group"><label class="fin-label">Glosa</label><input type="text" name="glosa" class="fin-input" required value="${escapeHtml(p.glosa || q.notifTitle || '')}" /></div>
-                <div class="fin-form-group"><label class="fin-checkbox-row"><input type="checkbox" name="isAtmWithdrawal" ${p.isAtmWithdrawal ? 'checked' : ''} />Fue retiro de cajero ATM</label></div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-                  <button type="button" class="fin-btn fin-btn-danger fin-btn-sm" data-fin-q-del="${escapeHtml(q.id)}">Descartar</button>
-                  <button type="submit" class="fin-btn fin-btn-primary fin-btn-sm">Cargar a Bandeja</button>
-                </div>
-              </form>
+            <p class="fin-error" style="margin:6px 0 0;">${escapeHtml(item.error)}</p>
+          </div>`;
+      }
+      const p = item.parsed;
+      const pv = item.preview;
+      const m = pv.mathAudit;
+      const bankAccounts = store.state.accounts.filter((a) => a.type === 'bank' && a.currency === p.currency);
+      const accountOptions = [
+        `<option value="__auto__" ${item.targetAccountId === '__auto__' ? 'selected' : ''}>${pv.matchedAccount ? `Usar cuenta detectada: ${escapeHtml(pv.matchedAccount.name)}` : `Crear nueva cuenta: ${escapeHtml(pv.suggestedAccountName)}`}</option>`,
+        ...bankAccounts
+          .filter((a) => !pv.matchedAccount || a.id !== pv.matchedAccount.id)
+          .map((a) => `<option value="${escapeHtml(a.id)}" ${item.targetAccountId === a.id ? 'selected' : ''}>Anexar a: ${escapeHtml(a.name)}</option>`),
+      ].join('');
+
+      return `
+        <div class="fin-preview-card ${m.verified ? 'is-ok' : 'is-warn'}">
+          <div class="fin-preview-top">
+            <label class="fin-checkbox-row" style="font-weight:600;font-size:13px;">
+              <input type="checkbox" data-fin-pv-check="${idx}" ${item.selected ? 'checked' : ''} />
+              <span>${escapeHtml(item.fileName)}</span>
+            </label>
+            <span class="fin-math-badge ${m.verified ? 'ok' : 'warn'}">
+              ${m.verified ? '✓ Cuadra exacto' : `⚠ Dif. ${escapeHtml(formatMoney(m.discrepancy, p.currency, { signed: true }))}`}
+            </span>
+          </div>
+          <div class="fin-preview-meta">
+            <span class="fin-chip fin-chip-neutral"><span class="fin-dot" style="background:${escapeHtml(p.color)}"></span>${escapeHtml(p.bankName)}</span>
+            ${p.accountNumber ? `<span class="fin-chip fin-chip-brass fin-mono">${escapeHtml(p.accountNumber)}</span>` : ''}
+            <span class="fin-chip fin-chip-neutral">${escapeHtml(p.currency)}</span>
+            ${p.periodLabel ? `<span class="fin-muted" style="font-size:11.5px;">${escapeHtml(p.periodLabel)}</span>` : ''}
+          </div>
+          <div class="fin-math-eq fin-mono" style="margin-top:8px;font-size:11.5px;">
+            <span>Ini: <strong>${escapeHtml(formatMoney(m.openingBalance, p.currency))}</strong></span>
+            <span>+</span>
+            <span class="fin-text-income">${escapeHtml(formatMoney(m.totalCredits, p.currency))}</span>
+            <span>−</span>
+            <span class="fin-text-expense">${escapeHtml(formatMoney(m.totalDebits, p.currency))}</span>
+            <span>=</span>
+            <strong>${escapeHtml(formatMoney(m.calculatedClosingBalance, p.currency))}</strong>
+          </div>
+          <div class="fin-preview-counts">
+            <span><strong>${pv.newCount}</strong> mov. nuevo${pv.newCount === 1 ? '' : 's'}</span>
+            ${pv.duplicateCount > 0 ? `<span class="fin-muted">· ${pv.duplicateCount} duplicado${pv.duplicateCount === 1 ? '' : 's'} omitido${pv.duplicateCount === 1 ? '' : 's'}</span>` : ''}
+            ${m.verifiedRowsCount > 0 ? `<span class="fin-text-income">· ${m.verifiedRowsCount}/${pv.totalRows} saldos fila verificados</span>` : ''}
+            ${m.rowMismatches?.length ? `<span class="fin-text-amber">· ${m.rowMismatches.length} fila(s) con diferencia</span>` : ''}
+          </div>
+          ${p.declaredLiveBalance !== null && Math.abs(round2(p.declaredLiveBalance - m.calculatedClosingBalance)) > 0.01
+            ? `<div class="fin-muted" style="font-size:11px;margin-top:4px;">Nota: el saldo actual al momento de descarga fue ${escapeHtml(formatMoney(p.declaredLiveBalance, p.currency))} (posterior al cierre del extracto).</div>`
+            : ''}
+          <div class="fin-form-group" style="margin-top:8px;margin-bottom:0;">
+            <label class="fin-label">Cuenta destino</label>
+            <select class="fin-select" data-fin-pv-acc="${idx}">${accountOptions}</select>
+          </div>
+        </div>`;
+    }).join('');
+
+    ctx.openModal(`
+      <div class="fin-panel-head">
+        <div>
+          <h2>Subir extractos bancarios</h2>
+          <p class="fin-page-sub">Soporta Banco BCP (PDF), Banco Ganadero (PDF), otros bancos y CSV/TSV.</p>
+        </div>
+        <button type="button" class="fin-btn fin-btn-icon" data-fin-modal-close aria-label="Cerrar">✕</button>
+      </div>
+      <div class="fin-panel-body">
+        <label class="fin-dropzone is-compact" id="fin-modal-dropzone" for="fin-modal-file-input">
+          <input type="file" id="fin-modal-file-input" class="fin-hidden" multiple accept=".pdf,.csv,.tsv,.txt,application/pdf,text/csv" />
+          <div class="fin-dropzone-title">${parsing ? 'Escaneando documentos…' : 'Elegir archivos PDF o CSV (puedes marcar varios)'}</div>
+          <div class="fin-dropzone-sub">Procesamiento 100% local · Sin duplicados</div>
+        </label>
+        ${globalError ? `<div class="fin-error" style="margin-top:10px;">${escapeHtml(globalError)}</div>` : ''}
+        ${entries.length > 0 ? `<div class="fin-preview-list">${listHtml}</div>` : ''}
+      </div>
+      <div class="fin-panel-foot">
+        <button type="button" class="fin-btn fin-btn-ghost" data-fin-modal-close>Cancelar</button>
+        <button type="button" class="fin-btn fin-btn-primary" id="fin-pv-confirm" ${parsing || selectedCount === 0 ? 'disabled' : ''}>
+          Importar extractos (${selectedCount})
+        </button>
+      </div>
+    `);
+
+    const panel = document.getElementById('fin-modal-panel');
+    bindDropzone(
+      panel.querySelector('#fin-modal-dropzone'),
+      panel.querySelector('#fin-modal-file-input'),
+      (files) => handleFiles(files)
+    );
+
+    panel.querySelectorAll('[data-fin-pv-check]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        const idx = Number(cb.getAttribute('data-fin-pv-check'));
+        if (entries[idx]) entries[idx].selected = e.target.checked;
+        renderModal();
+      });
+    });
+
+    panel.querySelectorAll('[data-fin-pv-acc]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        const idx = Number(sel.getAttribute('data-fin-pv-acc'));
+        const item = entries[idx];
+        if (!item || !item.ok) return;
+        item.targetAccountId = e.target.value;
+        item.preview = store.previewStatementImport(item.parsed, {
+          targetAccountId: item.targetAccountId === '__auto__' ? null : item.targetAccountId,
+        });
+        renderModal();
+      });
+    });
+
+    panel.querySelector('#fin-pv-confirm')?.addEventListener('click', () => {
+      const toImport = entries
+        .filter((e) => e.ok && e.selected)
+        .sort((a, b) => (a.parsed.periodStart || '').localeCompare(b.parsed.periodStart || ''));
+      if (!toImport.length) return;
+
+      let totalNew = 0;
+      let totalDup = 0;
+      const touchedAccountIds = new Set();
+      let lastBalance = null;
+      let lastCurrency = 'BOB';
+
+      try {
+        for (const item of toImport) {
+          const res = store.importStatement(item.parsed, {
+            targetAccountId: item.targetAccountId === '__auto__' ? null : item.targetAccountId,
+          });
+          totalNew += res.importedCount;
+          totalDup += res.duplicateCount;
+          touchedAccountIds.add(res.account.id);
+          lastBalance = res.newBalance;
+          lastCurrency = res.account.currency;
+        }
+        ctx.closeModal();
+        if (touchedAccountIds.size === 1) ctx.selectedAccountId = Array.from(touchedAccountIds)[0];
+        else ctx.selectedAccountId = 'active';
+        ctx.inboxFilter = 'all';
+        ctx.subTab = 'inbox';
+        const balNote = touchedAccountIds.size === 1 && lastBalance !== null
+          ? ` Saldo exacto: ${formatMoney(lastBalance, lastCurrency)}.`
+          : '';
+        ctx.toast(`Importados ${toImport.length} extracto(s): ${totalNew} mov. nuevos${totalDup ? `, ${totalDup} duplicados omitidos` : ''}.${balNote}`, 'success');
+      } catch (err) {
+        globalError = err.message || 'No se pudo completar la importación.';
+        renderModal();
+      }
+    });
+  };
+
+  const handleFiles = async (files) => {
+    parsing = true;
+    globalError = '';
+    renderModal();
+
+    for (const file of files) {
+      try {
+        const read = await readStatementFile(file);
+        const parsed = parseBankStatement(read);
+        if (!parsed.transactions.length) {
+          entries.push({
+            ok: false,
+            fileName: file.name || 'extracto',
+            error: 'No se encontraron movimientos legibles en este archivo. Verifica que sea un extracto con texto seleccionable (no escaneado como foto) o un CSV.',
+          });
+          continue;
+        }
+        const preview = store.previewStatementImport(parsed);
+        entries.push({
+          ok: true,
+          selected: true,
+          fileName: file.name || 'extracto',
+          parsed,
+          preview,
+          targetAccountId: '__auto__',
+        });
+      } catch (err) {
+        entries.push({
+          ok: false,
+          fileName: file.name || 'extracto',
+          error: err.message || 'Error al leer el archivo.',
+        });
+      }
+    }
+
+    parsing = false;
+    renderModal();
+  };
+
+  renderModal();
+  if (initialFiles && initialFiles.length > 0) {
+    handleFiles(initialFiles);
+  }
+}
+
+/* ============================================================================
+   Vista: Extractos importados y Auditoría de Continuidad
+   ============================================================================ */
+
+export function renderStatementsView(container, ctx) {
+  const allStmts = store.getStatementsForAccount('all');
+  const warnings = store.getAllContinuityWarnings();
+
+  const warningsHtml = warnings.length ? warnings.map((w) => `
+    <div class="fin-gap-alert">
+      <div>
+        <strong>Brecha en ${escapeHtml(w.account.name)}:</strong>
+        <span>
+          ${escapeHtml(w.fromStatement.periodLabel || w.fromStatement.fileName)} cerró en
+          <strong class="fin-mono">${escapeHtml(formatMoney(w.expectedOpening, w.account.currency))}</strong>,
+          pero ${escapeHtml(w.toStatement.periodLabel || w.toStatement.fileName)} abrió en
+          <strong class="fin-mono">${escapeHtml(formatMoney(w.actualOpening, w.account.currency))}</strong>
+          (dif. <strong class="fin-mono">${escapeHtml(formatMoney(w.difference, w.account.currency, { signed: true }))}</strong>).
+          Probablemente falta un mes intermedio.
+        </span>
+      </div>
+    </div>`).join('') : '';
+
+  const groupedAccounts = store.state.accounts.filter((a) => allStmts.some((s) => s.accountId === a.id));
+  const groupsHtml = groupedAccounts.length ? groupedAccounts.map((acc) => {
+    const stmts = store.getStatementsForAccount(acc.id);
+    const bal = store.getAccountBalance(acc.id);
+    const cards = stmts.map((s) => `
+      <article class="fin-stmt-card">
+        <div class="fin-stmt-head">
+          <div>
+            <div class="fin-stmt-title">${escapeHtml(s.periodLabel || s.fileName)}</div>
+            <div class="fin-muted" style="font-size:11.5px;">${escapeHtml(s.fileName)} · ${s.txCount} mov. (${s.importedCount} nuevos${s.duplicateCount ? `, ${s.duplicateCount} dup.` : ''})</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="fin-math-badge ${s.mathVerified ? 'ok' : 'warn'}">${s.mathVerified ? '✓ Cuadra exacto' : `⚠ Dif. ${escapeHtml(formatMoney(s.discrepancy, s.currency, { signed: true }))}`}</span>
+            <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm fin-text-expense" data-fin-stmt-del="${escapeHtml(s.id)}">Eliminar</button>
+          </div>
+        </div>
+        <div class="fin-math-eq fin-mono" style="margin-top:8px;font-size:11.5px;">
+          <span>Ini: <strong>${escapeHtml(formatMoney(s.openingBalance, s.currency))}</strong></span>
+          <span>+</span>
+          <span class="fin-text-income">${escapeHtml(formatMoney(s.totalCredits, s.currency))}</span>
+          <span>−</span>
+          <span class="fin-text-expense">${escapeHtml(formatMoney(s.totalDebits, s.currency))}</span>
+          <span>=</span>
+          <strong>${escapeHtml(formatMoney(s.calculatedClosingBalance, s.currency))}</strong>
+        </div>
+      </article>`).join('');
+
+    return `
+      <section class="fin-card">
+        <div class="fin-page-head" style="margin-bottom:10px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="fin-account-swatch" style="width:32px;height:32px;font-size:11px;background:${escapeHtml(acc.color)}">${escapeHtml(acc.shortCode || 'CT')}</span>
+            <div>
+              <h3 style="margin:0;font-size:15px;">${escapeHtml(acc.name)}</h3>
+              <div class="fin-muted" style="font-size:11.5px;">${acc.accountNumber ? `<span class="fin-mono">${escapeHtml(acc.accountNumber)}</span> · ` : ''}Saldo inicial anclado: <span class="fin-mono">${escapeHtml(formatMoney(acc.initialBalance, acc.currency))}</span></div>
             </div>
-          </article>`;
-      }).join('')
-    : '<div class="fin-empty"><h3>Sin notificaciones en cuarentena</h3><p>Si una notificación bancaria no se entiende del todo, aparecerá aquí con su texto original.</p></div>';
+          </div>
+          <div style="text-align:right;">
+            <div class="fin-muted" style="font-size:10.5px;">Saldo actual</div>
+            <strong class="fin-mono" style="font-size:16px;">${escapeHtml(formatMoney(bal, acc.currency))}</strong>
+          </div>
+        </div>
+        <div class="fin-stmt-list">${cards}</div>
+      </section>`;
+  }).join('') : '';
 
   container.innerHTML = `
-    <div class="fin-page-head"><div><h2>Cuarentena · Requiere revisión</h2><p class="fin-page-sub">Notificaciones cuyo monto o tipo de operación no se pudo detectar automáticamente.</p></div></div>
-    <div class="fin-quarantine-list">${listHtml}</div>`;
+    <div class="fin-page-head">
+      <div>
+        <h2>Extractos importados</h2>
+        <p class="fin-page-sub">Historial cronológico de archivos verificados y continuidad de saldos.</p>
+      </div>
+    </div>
 
-  container.querySelectorAll('.fin-quar-form').forEach((form) => {
-    form.addEventListener('submit', (e) => {
-      e.preventDefault(); e.stopPropagation();
-      const fd = new FormData(form);
-      try {
-        store.resolveQuarantine(form.getAttribute('data-fin-q-id'), {
-          accountId: fd.get('accountId'),
-          direction: fd.get('direction'),
-          amount: Number(fd.get('amount')),
-          currency: fd.get('currency'),
-          glosa: fd.get('glosa'),
-          isAtmWithdrawal: fd.get('isAtmWithdrawal') === 'on',
-        });
-        ctx.toast('Notificación rescatada y cargada a Bandeja.', 'success');
-      } catch (err) { ctx.toast(err.message, 'error'); }
+    <label class="fin-dropzone is-compact" id="fin-stmt-dropzone" for="fin-stmt-input" style="margin-bottom:12px;">
+      <input type="file" id="fin-stmt-input" class="fin-hidden" multiple accept=".pdf,.csv,.tsv,.txt,application/pdf,text/csv" />
+      <div class="fin-dropzone-title">📄 Arrastra o selecciona nuevos extractos (PDF / CSV)</div>
+      <div class="fin-dropzone-sub">BCP · Banco Ganadero · BNB · BMSC · BISA · Unión · Económico · BancoSol · FIE</div>
+    </label>
+
+    ${warningsHtml}
+    ${groupsHtml || '<div class="fin-empty"><h3>Sin extractos cargados aún</h3><p>Sube tus extractos mensuales en PDF o CSV para auditar ingresos, egresos y saldo exacto.</p></div>'}
+  `;
+
+  bindDropzone(
+    container.querySelector('#fin-stmt-dropzone'),
+    container.querySelector('#fin-stmt-input'),
+    (files) => ctx.openStatementUploadModal(files)
+  );
+
+  container.querySelectorAll('[data-fin-stmt-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-fin-stmt-del');
+      if (confirm('¿Eliminar este extracto y los movimientos exclusivos de este archivo?')) {
+        store.deleteStatement(id);
+        ctx.toast('Extracto eliminado y saldo recalculado.');
+      }
     });
   });
-  container.querySelectorAll('[data-fin-q-del]').forEach((b) => b.addEventListener('click', () => {
-    store.dismissQuarantine(b.getAttribute('data-fin-q-del'));
-    ctx.toast('Descartada de Cuarentena.');
-  }));
 }
+
+/* ============================================================================
+   Vista: Cuentas y Efectivo
+   ============================================================================ */
 
 export function renderAccountsView(container, ctx) {
   const rate = store.state.settings.exchangeRate || 6.96;
@@ -115,6 +380,8 @@ export function renderAccountsView(container, ctx) {
     const bal = store.getAccountBalance(acc.id);
     const balBOB = toBOB(bal, acc.currency, rate);
     const count = store.state.transactions.filter((t) => t.accountId === acc.id).length;
+    const stmtCount = store.state.statements.filter((s) => s.accountId === acc.id).length;
+    const continuity = acc.type === 'bank' ? store.getAccountStatementContinuity(acc.id) : { hasGaps: false };
     const isCash = acc.type === 'cash';
     const included = acc.includedInAnalysis !== false;
     return `
@@ -131,7 +398,10 @@ export function renderAccountsView(container, ctx) {
         </div>
         <div>
           <div class="fin-account-bal fin-mono">${escapeHtml(formatMoney(bal, acc.currency))}</div>
-          <div class="fin-account-meta">${acc.currency === 'USD' ? `≈ ${escapeHtml(formatMoney(balBOB, 'BOB'))} · ` : ''}${count} mov. · ${acc.lastReconciledAt ? `Conciliado ${escapeHtml(formatDateTime(acc.lastReconciledAt))}` : 'Sin conciliar'}</div>
+          <div class="fin-account-meta">
+            ${acc.currency === 'USD' ? `≈ ${escapeHtml(formatMoney(balBOB, 'BOB'))} · ` : ''}${count} mov.${!isCash ? ` · ${stmtCount} extracto${stmtCount === 1 ? '' : 's'}${continuity.hasGaps ? ' · ⚠ falta mes' : ''}` : ''}
+            ${acc.lastReconciledAt ? ` · Conciliado ${escapeHtml(formatDateTime(acc.lastReconciledAt))}` : ''}
+          </div>
         </div>
         <label class="fin-checkbox-row" style="font-size:12px;">
           <input type="checkbox" data-fin-toggle-acc="${escapeHtml(acc.id)}" ${included ? 'checked' : ''} />
@@ -139,17 +409,17 @@ export function renderAccountsView(container, ctx) {
         </label>
         <div class="fin-account-actions">
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" data-fin-reconcile="${escapeHtml(acc.id)}">Conciliar Saldo</button>
-          <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm" data-fin-acc-inbox="${escapeHtml(acc.id)}">Ver notif. (${count})</button>
+          <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm" data-fin-acc-inbox="${escapeHtml(acc.id)}">Ver mov. (${count})</button>
           ${isCash ? `<button type="button" class="fin-btn fin-btn-primary fin-btn-sm" data-fin-cash-acc="${escapeHtml(acc.id)}">- Gasto</button>` : ''}
         </div>
       </article>`;
-  }).join('') : '<div class="fin-empty"><h3>Sin cuentas activas todavía</h3><p>Trae las notificaciones de tu celular en Bandeja y marca la cuenta que quieras analizar, o agrega una cuenta manualmente.</p><button type="button" class="fin-btn fin-btn-primary fin-btn-sm" data-fin-go-inbox="1">Ir a Bandeja</button></div>';
+  }).join('') : '<div class="fin-empty"><h3>Sin cuentas activas todavía</h3><p>Sube un extracto bancario en PDF o CSV para crear tu cuenta automáticamente, o agrégala de forma manual.</p><button type="button" class="fin-btn fin-btn-primary fin-btn-sm" data-fin-open-upload="1">📄 Subir extractos</button></div>';
 
   container.innerHTML = `
     <div class="fin-page-head">
       <div>
         <h2>Cuentas y Efectivo</h2>
-        <p class="fin-page-sub">Marca exactamente qué cuentas entran en tus totales y gráficos. Las desmarcadas no se borran ni alteran tus números.</p>
+        <p class="fin-page-sub">Marca qué cuentas entran en tus totales y gráficos. Las desmarcadas no se borran ni alteran tus números.</p>
       </div>
       <div class="fin-page-actions">
         ${!hasCashWallet ? '<button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-btn-add-cash-wallet">+ Billetera de Efectivo</button>' : ''}
@@ -169,7 +439,7 @@ export function renderAccountsView(container, ctx) {
     ctx.toast('Billetera de Efectivo activada.', 'success');
   });
   container.querySelector('#fin-btn-new-acc').addEventListener('click', () => openNewAccountModal(ctx));
-  container.querySelector('[data-fin-go-inbox]')?.addEventListener('click', () => ctx.switchSubTab('inbox'));
+  container.querySelector('[data-fin-open-upload]')?.addEventListener('click', () => ctx.openStatementUploadModal());
   container.querySelectorAll('[data-fin-toggle-acc]').forEach((cb) => cb.addEventListener('change', (e) => {
     store.toggleAccountAnalysis(cb.getAttribute('data-fin-toggle-acc'), e.target.checked);
     ctx.toast(e.target.checked ? 'Cuenta incluida en análisis.' : 'Cuenta excluida del análisis.');
@@ -178,7 +448,7 @@ export function renderAccountsView(container, ctx) {
   container.querySelectorAll('[data-fin-cash-acc]').forEach((b) => b.addEventListener('click', () => ctx.openQuickCashModal(b.getAttribute('data-fin-cash-acc'))));
   container.querySelectorAll('[data-fin-acc-inbox]').forEach((b) => b.addEventListener('click', () => {
     ctx.selectedAccountId = b.getAttribute('data-fin-acc-inbox');
-    ctx.inboxFilter = 'all_used';
+    ctx.inboxFilter = 'all';
     ctx.switchSubTab('inbox');
   }));
 }
@@ -235,8 +505,8 @@ function openNewAccountModal(ctx) {
     <form id="fin-form-acc">
       <div class="fin-panel-body">
         <div class="fin-form-row">
-          <div class="fin-form-group"><label class="fin-label">Nombre</label><input type="text" name="name" class="fin-input" required placeholder="Ej. BNB Principal" /></div>
-          <div class="fin-form-group"><label class="fin-label">N° de cuenta (opcional)</label><input type="text" name="accountNumber" class="fin-input fin-mono" placeholder="****4821" /></div>
+          <div class="fin-form-group"><label class="fin-label">Nombre</label><input type="text" name="name" class="fin-input" required placeholder="Ej. BCP Principal" /></div>
+          <div class="fin-form-group"><label class="fin-label">N° de cuenta (opcional)</label><input type="text" name="accountNumber" class="fin-input fin-mono" placeholder="201-00000000-3-00" /></div>
         </div>
         <div class="fin-form-row">
           <div class="fin-form-group"><label class="fin-label">Tipo</label><select name="type" class="fin-select"><option value="bank">Bancaria</option><option value="cash">Efectivo</option></select></div>
@@ -262,6 +532,10 @@ function openNewAccountModal(ctx) {
   });
 }
 
+/* ============================================================================
+   Vista: Árbol y Análisis (Treemap + Sankey + Editor)
+   ============================================================================ */
+
 export function renderAnalyticsView(container, ctx) {
   const range = ctx.analyticsRange || 'month';
   const accountId = ctx.analyticsAccount || 'all';
@@ -270,6 +544,11 @@ export function renderAnalyticsView(container, ctx) {
 
   const activeAccounts = store.getActiveAccounts();
   const analytics = store.getFilteredAnalytics({ range, accountId });
+  const allTimeAnalytics = range !== 'all' && analytics.entries.length === 0
+    ? store.getFilteredAnalytics({ range: 'all', accountId })
+    : null;
+  const showAllRangeBanner = Boolean(allTimeAnalytics && allTimeAnalytics.entries.length > 0);
+
   const expRollups = store.getCategoryRollups(analytics.entries, 'debit');
   const incRollups = store.getCategoryRollups(analytics.entries, 'credit');
   const savingsRate = analytics.totalIncomeBOB > 0 ? ((analytics.netSavingsBOB / analytics.totalIncomeBOB) * 100).toFixed(1) : '0.0';
@@ -364,6 +643,11 @@ export function renderAnalyticsView(container, ctx) {
         ${activeAccounts.map((a) => `<option value="${escapeHtml(a.id)}" ${accountId === a.id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
       </select>
     </div>
+    ${showAllRangeBanner ? `
+      <div class="fin-demo-banner">
+        <div><strong>No hay movimientos clasificados en este rango</strong>, pero tienes ${allTimeAnalytics.entries.length} movimiento(s) en extractos anteriores.</div>
+        <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-analytics-show-all">Ver todo el historial</button>
+      </div>` : ''}
     <div class="fin-stats-grid">
       <div class="fin-stat-card"><div class="fin-stat-label">Ingresos</div><div class="fin-stat-value fin-mono fin-text-income">${escapeHtml(formatMoney(analytics.totalIncomeBOB, 'BOB'))}</div><div class="fin-stat-meta">Sin transferencias</div></div>
       <div class="fin-stat-card"><div class="fin-stat-label">Gastos</div><div class="fin-stat-value fin-mono fin-text-expense">${escapeHtml(formatMoney(analytics.totalExpenseBOB, 'BOB'))}</div><div class="fin-stat-meta">Splits expandidos</div></div>
@@ -371,6 +655,12 @@ export function renderAnalyticsView(container, ctx) {
       <div class="fin-stat-card"><div class="fin-stat-label">Transf. Excluidas</div><div class="fin-stat-value fin-mono fin-text-transfer">${escapeHtml(formatMoney(analytics.excludedTransfersTotalBOB, 'BOB'))}</div><div class="fin-stat-meta">${analytics.excludedTransfersCount} internas</div></div>
     </div>
     ${bodyHtml}`;
+
+  container.querySelector('#fin-analytics-show-all')?.addEventListener('click', () => {
+    ctx.analyticsRange = 'all';
+    ctx.selectedLeafCategoryId = null;
+    renderAnalyticsView(container, ctx);
+  });
 
   if (subTab === 'treemap') {
     const stage = container.querySelector('#fin-treemap-stage');
@@ -473,6 +763,10 @@ function openCategoryModal({ type = 'expense', parentId = null, existing = null 
   });
 }
 
+/* ============================================================================
+   Vista: Movimientos (Libro Mayor)
+   ============================================================================ */
+
 export function renderLedgerView(container, ctx) {
   const search = (ctx.ledgerSearch || '').toLowerCase();
   const kindFilter = ctx.ledgerKind || 'all';
@@ -484,7 +778,7 @@ export function renderLedgerView(container, ctx) {
       if (kindFilter === 'transfer' && tx.kind !== 'transfer') return false;
       if (kindFilter === 'split' && tx.kind !== 'split') return false;
       if (kindFilter === 'adjustment' && tx.kind !== 'adjustment') return false;
-      if (search && !`${tx.glosa} ${tx.note} ${tx.bankName} ${tx.notifBody || ''}`.toLowerCase().includes(search)) return false;
+      if (search && !`${tx.glosa} ${tx.note} ${tx.bankName} ${tx.channel || ''} ${tx.location || ''} ${tx.txRef || ''}`.toLowerCase().includes(search)) return false;
       return true;
     });
 
@@ -517,7 +811,7 @@ export function renderLedgerView(container, ctx) {
   container.innerHTML = `
     <div class="fin-page-head"><div><h2>Movimientos</h2><p class="fin-page-sub">Historial de las cuentas marcadas como activas.</p></div></div>
     <div class="fin-filter-bar">
-      <input type="search" id="fin-ledger-q" class="fin-input" style="max-width:220px;" placeholder="Buscar glosa o texto..." value="${escapeHtml(ctx.ledgerSearch || '')}" />
+      <input type="search" id="fin-ledger-q" class="fin-input" style="max-width:220px;" placeholder="Buscar glosa, canal o ref..." value="${escapeHtml(ctx.ledgerSearch || '')}" />
       <select id="fin-ledger-acc" class="fin-select" style="width:auto;min-width:170px;">
         <option value="active" ${accFilter === 'active' ? 'selected' : ''}>Todas las activas</option>
         ${store.state.accounts.map((a) => `<option value="${escapeHtml(a.id)}" ${accFilter === a.id ? 'selected' : ''}>${escapeHtml(a.name)}</option>`).join('')}
@@ -544,58 +838,19 @@ export function renderLedgerView(container, ctx) {
   }));
 }
 
+/* ============================================================================
+   Vista: Ajustes (Drive backup, TC USD, JSON, Limpieza)
+   ============================================================================ */
+
 export function renderSettingsView(container, ctx) {
   const s = store.state.settings;
-  const sync = store.state.androidSync;
   const auth = getAuthState();
-
-  const rulesHtml = store.state.bankRules.map((r) => `
-    <div class="fin-rule-card">
-      <div class="fin-rule-head">
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600;font-size:13px;">
-          <span class="fin-dot" style="background:${escapeHtml(r.color || '#356E9E')}"></span>
-          <span class="fin-chip ${r.enabled !== false ? 'fin-chip-income' : 'fin-chip-neutral'}">${r.enabled !== false ? 'Activa' : 'Pausada'}</span>
-          <span>${escapeHtml(r.name)}</span>
-        </div>
-        <div style="display:flex;gap:5px;">
-          <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" data-fin-rule-edit="${escapeHtml(r.id)}">Editar</button>
-          <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm fin-text-expense" data-fin-rule-del="${escapeHtml(r.id)}">✕</button>
-        </div>
-      </div>
-      <div class="fin-rule-meta">Apps/paquetes: ${escapeHtml((r.appPatterns || []).join(', '))}</div>
-    </div>`).join('');
 
   container.innerHTML = `
     <div class="fin-settings-stack">
       <section class="fin-card">
-        <h2 class="fin-sec-title">1. Lector Android en segundo plano (v2.3.0)</h2>
-        <p class="fin-sec-desc">La app <strong>Bitácora · Alarmas y Finanzas</strong> escucha las notificaciones de tus bancos móviles en segundo plano y las envía aquí sin perder ninguna.</p>
-        <div class="fin-session-box">
-          <div class="fin-session-row">
-            <span>Acceso a notificaciones en Android:</span>
-            <span class="fin-chip ${sync.listenerEnabled === true ? 'fin-chip-income' : sync.listenerEnabled === false ? 'fin-chip-amber' : 'fin-chip-neutral'}">
-              ${sync.listenerEnabled === true ? 'Activo' : sync.listenerEnabled === false ? 'Permiso pendiente' : 'Aún no comprobado'}
-            </span>
-          </div>
-          <div class="fin-session-row">
-            <span>Última sincronización / Pendientes en celular:</span>
-            <span class="fin-muted fin-mono" style="font-size:11.5px;">${escapeHtml(sync.lastSyncAt ? formatDateTime(sync.lastSyncAt) : 'Nunca')} · ${sync.remainingOnPhone || 0} en cola</span>
-          </div>
-          <div class="fin-session-row">
-            <span>Notificaciones recibidas / IDs deduplicados:</span>
-            <strong class="fin-mono" style="font-size:11.5px;">${store.state.rawNotifications.length} / ${store.state.processedNotifIds.length}</strong>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-set-pull" data-fin-auth="1">📲 Traer notificaciones del celular</button>
-          <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-set-setup" data-fin-auth="1">Activar permiso / elegir apps</button>
-          <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar APK v2.3.0</a>
-        </div>
-      </section>
-
-      <section class="fin-card">
-        <h2 class="fin-sec-title">2. Respaldo en Google Drive (celular ↔ PC)</h2>
-        <p class="fin-sec-desc">Usa la sesión de Google Drive que ya tienes en Bitácora para guardar <code>bitacora_finanzas_backup.json</code> (sin pedir permisos de Gmail).</p>
+        <h2 class="fin-sec-title">1. Respaldo en Google Drive (celular ↔ PC)</h2>
+        <p class="fin-sec-desc">Usa la sesión de Google Drive que ya tienes en Bitácora para guardar <code>bitacora_finanzas_backup.json</code> de forma aislada.</p>
         <div class="fin-session-box">
           <div class="fin-session-row">
             <span>Sesión Google Drive:</span>
@@ -621,30 +876,8 @@ export function renderSettingsView(container, ctx) {
       </section>
 
       <section class="fin-card">
-        <h2 class="fin-sec-title">3. Probador de Notificaciones Bancarias</h2>
-        <p class="fin-sec-desc">Pega el texto real de una notificación de tu banco para ver qué monto, moneda, N° de cuenta y operación detecta.</p>
-        <div class="fin-form-row">
-          <div class="fin-form-group"><label class="fin-label">App</label><input type="text" id="fin-test-app" class="fin-input" value="BNB Móvil" /></div>
-          <div class="fin-form-group"><label class="fin-label">Título</label><input type="text" id="fin-test-title" class="fin-input" value="Débito QR realizado" /></div>
-        </div>
-        <div class="fin-form-group"><label class="fin-label">Texto de la notificación</label><textarea id="fin-test-body" class="fin-textarea">Se realizó un débito de Bs 145,50 de tu cuenta ****4821. Glosa: Farmacorp Equipetrol.</textarea></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-btn-parse">Probar lectura</button>
-          <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-btn-sim-notif">Simular llegada desde Android</button>
-        </div>
-        <div id="fin-parser-out"></div>
-      </section>
-
-      <section class="fin-card">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-          <div><h2 class="fin-sec-title">4. Reglas por App Bancaria</h2><p class="fin-sec-desc" style="margin-bottom:0;">Patrones de nombre/paquete de las bancas móviles y billeteras de Bolivia.</p></div>
-          <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-btn-rule-add">+ Nueva regla</button>
-        </div>
-        ${rulesHtml}
-      </section>
-
-      <section class="fin-card">
-        <h2 class="fin-sec-title">5. Respaldo JSON y limpieza</h2>
+        <h2 class="fin-sec-title">2. Respaldo JSON y limpieza</h2>
+        <p class="fin-sec-desc">Exporta o importa una copia local de tus cuentas, extractos, movimientos y árbol de categorías.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-export-json">Exportar JSON</button>
           <label class="fin-btn fin-btn-secondary fin-btn-sm" style="cursor:pointer;">Importar JSON<input type="file" id="fin-import-json" accept="application/json,.json" class="fin-hidden" /></label>
@@ -653,8 +886,6 @@ export function renderSettingsView(container, ctx) {
       </section>
     </div>`;
 
-  container.querySelector('#fin-set-pull').addEventListener('click', () => launchAndroidUri(buildAndroidSyncUri(store.state.androidSync.pendingAckIds, 25)));
-  container.querySelector('#fin-set-setup').addEventListener('click', () => launchAndroidUri(buildAndroidSetupUri()));
   container.querySelector('#fin-set-auth').addEventListener('click', async () => {
     try { await requestBitacoraDriveAuth(); ctx.toast('Google Drive conectado.', 'success'); renderSettingsView(container, ctx); }
     catch (err) { ctx.toast(err.message, 'error'); }
@@ -672,40 +903,6 @@ export function renderSettingsView(container, ctx) {
     ctx.toast('Ajustes guardados.', 'success');
   });
 
-  const readTest = () => ({
-    id: `sim_${Date.now()}`,
-    pkg: container.querySelector('#fin-test-app').value.toLowerCase().includes('gana') ? 'com.bg.ganamovil' : 'bo.com.bnb.movil',
-    app: container.querySelector('#fin-test-app').value.trim(),
-    title: container.querySelector('#fin-test-title').value.trim(),
-    body: container.querySelector('#fin-test-body').value.trim(),
-    at: Date.now(),
-  });
-  const outEl = container.querySelector('#fin-parser-out');
-  container.querySelector('#fin-btn-parse').addEventListener('click', () => {
-    const res = parseBankNotification(readTest(), store.state.bankRules);
-    if (res.status === 'parsed') {
-      const t = res.transaction;
-      outEl.innerHTML = `<div class="fin-parser-result parsed"><strong>Lectura exitosa (Capa 2)</strong><div style="margin-top:4px;">${escapeHtml(t.bankName)} ${t.detectedAccountNumber ? `· Cuenta <span class="fin-mono">${escapeHtml(t.detectedAccountNumber)}</span>` : ''} · <strong class="fin-mono">${escapeHtml(formatMoney(t.direction === 'debit' ? -t.amount : t.amount, t.currency, { signed: true }))}</strong> · ${escapeHtml(t.glosa)}</div></div>`;
-    } else {
-      outEl.innerHTML = `<div class="fin-parser-result quarantine"><strong>Cuarentena (Capa 3)</strong><div style="margin-top:4px;">${escapeHtml(res.quarantineItem.failureReason)}</div></div>`;
-    }
-  });
-  container.querySelector('#fin-btn-sim-notif').addEventListener('click', () => {
-    const item = readTest();
-    const res = store.receiveAndroidPayload({ listenerEnabled: true, remaining: 0, totalPending: 1, items: [item], seenApps: [] });
-    ctx.toast(res.waitingSelectionCount > 0 ? 'Enviada a Bandeja para que marques su cuenta.' : `Procesada (${res.parsedCount} nueva, ${res.quarantineCount} cuarentena).`, 'success');
-    ctx.switchSubTab('inbox');
-  });
-
-  container.querySelector('#fin-btn-rule-add').addEventListener('click', () => openRuleModal(null, ctx));
-  container.querySelectorAll('[data-fin-rule-edit]').forEach((b) => {
-    const rule = store.state.bankRules.find((r) => r.id === b.getAttribute('data-fin-rule-edit'));
-    b.addEventListener('click', () => openRuleModal(rule, ctx));
-  });
-  container.querySelectorAll('[data-fin-rule-del]').forEach((b) => b.addEventListener('click', () => {
-    if (confirm('¿Eliminar esta regla?')) { store.deleteBankRule(b.getAttribute('data-fin-rule-del')); ctx.toast('Regla eliminada.'); }
-  }));
-
   container.querySelector('#fin-export-json').addEventListener('click', () => {
     const blob = new Blob([store.exportJSON()], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -720,46 +917,13 @@ export function renderSettingsView(container, ctx) {
     reader.readAsText(file);
   });
   container.querySelector('#fin-wipe').addEventListener('click', () => {
-    if (confirm('¿Borrar todos los datos locales de Finanzas y volver a empezar en cero?')) { store.resetToBlank(); ctx.selectedAccountId = null; ctx.toast('Finanzas limpio en cero.', 'success'); }
+    if (confirm('¿Borrar todos los datos locales de Finanzas y volver a empezar en cero?')) { store.resetToBlank(); ctx.selectedAccountId = 'active'; ctx.toast('Finanzas limpio en cero.', 'success'); }
   });
 }
 
-function openRuleModal(existing, ctx) {
-  const r = existing || {
-    id: null, name: '', color: '#356E9E', appPatterns: [],
-    debitKeywords: ['débito', 'debito', 'retiro', 'compra', 'pago'], creditKeywords: ['abono', 'depósito', 'deposito', 'ingreso'], atmKeywords: ['cajero', 'atm'],
-    amountRegex: '(?:monto|importe|total|por)?\\s*:?\\s*(Bs\\.?|BOB|USD|\\$us|US\\$|\\$)\\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)',
-    glosaRegex: '(?:glosa|concepto|detalle|descripción|comercio|referencia)\\s*[:\\-]\\s*([^\\n\\r]{2,120})', enabled: true,
-  };
-  ctx.openModal(`
-    <div class="fin-panel-head"><h2>${existing ? `Regla · ${escapeHtml(r.name)}` : 'Nueva regla de app'}</h2><button type="button" class="fin-btn fin-btn-icon" data-fin-modal-close>✕</button></div>
-    <form id="fin-form-rule">
-      <div class="fin-panel-body">
-        <div class="fin-form-row">
-          <div class="fin-form-group"><label class="fin-label">Banco / App</label><input type="text" name="name" class="fin-input" required value="${escapeHtml(r.name)}" /></div>
-          <div class="fin-form-group"><label class="fin-label">Color</label><input type="color" name="color" class="fin-input" value="${escapeHtml(r.color || '#356E9E')}" style="height:38px;padding:3px;" /></div>
-        </div>
-        <div class="fin-form-group"><label class="fin-label">Patrones de paquete / nombre (coma)</label><input type="text" name="appPatterns" class="fin-input fin-mono" required value="${escapeHtml((r.appPatterns || []).join(', '))}" placeholder="bnb, bo.com.bnb" /></div>
-        <div class="fin-form-group"><label class="fin-label">Keywords Débito</label><input type="text" name="debitKeywords" class="fin-input" value="${escapeHtml((r.debitKeywords || []).join(', '))}" /></div>
-        <div class="fin-form-group"><label class="fin-label">Keywords Abono</label><input type="text" name="creditKeywords" class="fin-input" value="${escapeHtml((r.creditKeywords || []).join(', '))}" /></div>
-        <div class="fin-form-group"><label class="fin-label">Regex Monto</label><input type="text" name="amountRegex" class="fin-input fin-mono" value="${escapeHtml(r.amountRegex || '')}" /></div>
-        <div class="fin-form-group"><label class="fin-label">Regex Glosa</label><input type="text" name="glosaRegex" class="fin-input fin-mono" value="${escapeHtml(r.glosaRegex || '')}" /></div>
-        <label class="fin-checkbox-row"><input type="checkbox" name="enabled" ${r.enabled !== false ? 'checked' : ''} />Regla activa</label>
-      </div>
-      <div class="fin-panel-foot">
-        <button type="button" class="fin-btn fin-btn-ghost" data-fin-modal-close>Cancelar</button>
-        <button type="submit" class="fin-btn fin-btn-primary">Guardar</button>
-      </div>
-    </form>`);
-  document.getElementById('fin-form-rule').addEventListener('submit', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    const fd = new FormData(e.target);
-    try {
-      store.saveBankRule({ id: r.id, name: fd.get('name'), color: fd.get('color'), appPatterns: fd.get('appPatterns'), debitKeywords: fd.get('debitKeywords'), creditKeywords: fd.get('creditKeywords'), atmKeywords: r.atmKeywords, amountRegex: fd.get('amountRegex'), glosaRegex: fd.get('glosaRegex'), enabled: fd.get('enabled') === 'on' });
-      ctx.closeModal(); ctx.toast('Regla guardada.', 'success');
-    } catch (err) { ctx.toast(err.message, 'error'); }
-  });
-}
+/* ============================================================================
+   Modal: Gasto rápido en efectivo
+   ============================================================================ */
 
 export function openQuickCashModal(ctx, preferredAccountId = null) {
   const wallet = store.getCashWallet() || store.ensureCashWallet();

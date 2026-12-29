@@ -2,7 +2,7 @@
   "name": "bitacora-habitos",
   "private": true,
   "scripts": {
-    "test": "node --test tests/data-safety.test.cjs",
+    "test": "node --test tests/data-safety.test.cjs tests/finanzas.test.mjs",
     "test:browser": "node --test tests/regression.test.cjs"
   },
   "devDependencies": {

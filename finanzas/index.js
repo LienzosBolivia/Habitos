@@ -1,20 +1,20 @@
 /**
- * index.js — Punto de entrada del módulo Finanzas (Android Notifications + Drive backup).
- * Expone `window.BitacoraFinanzas = { mount, refreshChrome, getBadgeCount, receiveAndroidPayload }`.
+ * index.js — Punto de entrada del módulo Finanzas (Extractos bancarios PDF/CSV + Drive backup).
+ * Expone `window.BitacoraFinanzas = { mount, refreshChrome, getBadgeCount, openUploadModal }`.
  */
 
-import { APK_URL, buildAndroidSyncUri, decodeAndroidPayload, launchAndroidUri } from './android-bridge.js';
 import { onAuthChange, pullFinanzasFromDrive, pushFinanzasToDrive } from './drive-sync.js';
 import { escapeHtml, formatMoney } from './models.js';
 import { store } from './store.js';
 import { renderInboxView } from './ui-inbox.js';
 import {
   openQuickCashModal,
+  openStatementUploadModal,
   renderAccountsView,
   renderAnalyticsView,
   renderLedgerView,
-  renderQuarantineView,
   renderSettingsView,
+  renderStatementsView,
 } from './ui-views.js';
 
 let mountEl = null;
@@ -54,9 +54,8 @@ function ensureOverlays() {
 
 const ctx = {
   subTab: 'inbox',
-  inboxFilter: 'all_used',
+  inboxFilter: 'all',
   selectedAccountId: 'active',
-  expandedNotifIds: new Set(),
   analyticsRange: 'month',
   analyticsAccount: 'all',
   analyticsTab: 'treemap',
@@ -104,33 +103,30 @@ const ctx = {
     openQuickCashModal(ctx, preferredAccountId);
   },
 
-  pullFromAndroid() {
-    launchAndroidUri(buildAndroidSyncUri(store.state.androidSync.pendingAckIds, 25));
+  openStatementUploadModal(initialFiles = null) {
+    openStatementUploadModal(ctx, initialFiles);
   },
 };
 
 function getBadgeCount() {
-  return store.getPendingTransactions().length
-    + store.state.quarantine.length
-    + store.getDiscoveredAccountGroups().length;
+  return store.getPendingTransactions().length;
 }
 
 function updateBitacoraDot() {
   const dot = document.getElementById('finanzasDot');
   const btn = document.getElementById('finanzasBtn');
-  const count = getBadgeCount();
+  const pending = getBadgeCount();
+  const hasWarnings = store.getAllContinuityWarnings().length > 0
+    || store.state.statements.some((s) => !s.mathVerified);
   if (dot) {
-    dot.textContent = count > 0 ? '●' : '';
-    dot.style.color = store.state.quarantine.length > 0 ? '#E5B05C' : 'var(--brass-300)';
+    dot.textContent = (pending > 0 || hasWarnings) ? '●' : '';
+    dot.style.color = hasWarnings ? '#E5B05C' : 'var(--brass-300)';
   }
-  if (btn) btn.title = count > 0 ? `Finanzas (${count} por revisar)` : 'Finanzas y notificaciones bancarias';
-}
-
-function getListenerBadge() {
-  const sync = store.state.androidSync;
-  if (sync.listenerEnabled === true) return { cls: 'online', label: `Android activo${sync.remainingOnPhone ? ` (+${sync.remainingOnPhone})` : ''}` };
-  if (sync.listenerEnabled === false) return { cls: 'warn', label: 'Activar permiso Android' };
-  return { cls: '', label: 'Traer del celular' };
+  if (btn) {
+    btn.title = pending > 0
+      ? `Finanzas (${pending} por clasificar)`
+      : 'Finanzas y extractos bancarios';
+  }
 }
 
 function renderAll() {
@@ -140,33 +136,31 @@ function renderAll() {
 
   const totalBOB = store.getTotalPatrimonioBOB();
   const activeCount = store.getActiveAccounts().length;
-  const inboxBadge = store.getPendingTransactions().length + store.getDiscoveredAccountGroups().length;
-  const quarCount = store.state.quarantine.length;
-  const badge = getListenerBadge();
+  const inboxBadge = store.getPendingTransactions().length;
+  const stmtCount = store.state.statements.length;
+  const hasStmtAlert = store.getAllContinuityWarnings().length > 0
+    || store.state.statements.some((s) => !s.mathVerified);
 
   mountEl.innerHTML = `
     <header class="fin-hero">
       <div class="fin-hero-left">
-        <span class="fin-hero-eyebrow">Finanzas · Patrimonio activo</span>
+        <span class="fin-hero-eyebrow">Finanzas · Patrimonio calculado</span>
         <div class="fin-hero-patrimonio">${escapeHtml(formatMoney(totalBOB, 'BOB'))}</div>
         <div class="fin-hero-meta">
-          <span>${activeCount === 0 ? 'Sin cuentas seleccionadas aún' : `${activeCount} cuenta${activeCount === 1 ? '' : 's'} incluida${activeCount === 1 ? '' : 's'} (TC ${store.state.settings.exchangeRate})`}</span>
+          <span>${activeCount === 0
+            ? 'Sube tus extractos PDF o CSV para calcular el saldo exacto'
+            : `${activeCount} cuenta${activeCount === 1 ? '' : 's'} activa${activeCount === 1 ? '' : 's'} · ${stmtCount} extracto${stmtCount === 1 ? '' : 's'} (TC ${store.state.settings.exchangeRate})`}</span>
         </div>
       </div>
       <div class="fin-hero-right">
-        <button type="button" class="fin-status-pill" id="fin-hdr-pull" data-fin-auth="1" title="Traer notificaciones bancarias desde la app Android">
-          <span class="fin-status-dot ${badge.cls}"></span>
-          <span>${escapeHtml(badge.label)}</span>
-        </button>
-        <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-hdr-sync" data-fin-auth="1">📲 Traer notif.</button>
-        <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.3.0.apk" title="Descargar o actualizar la app Android v2.3.0">⬇ App v2.3.0</a>
-        <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-hdr-cash">+ Efectivo</button>
+        <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-hdr-upload">📄 Subir extractos</button>
+        <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-hdr-cash">+ Efectivo</button>
       </div>
     </header>
 
     <nav class="fin-subnav" aria-label="Secciones de Finanzas">
       <button type="button" class="fin-subtab ${ctx.subTab === 'inbox' ? 'active' : ''}" data-fin-sub="inbox">Bandeja <span class="fin-badge ${inboxBadge === 0 ? 'is-zero' : ''}">${inboxBadge}</span></button>
-      <button type="button" class="fin-subtab ${ctx.subTab === 'quarantine' ? 'active' : ''}" data-fin-sub="quarantine">Cuarentena <span class="fin-badge amber ${quarCount === 0 ? 'is-zero' : ''}">${quarCount}</span></button>
+      <button type="button" class="fin-subtab ${ctx.subTab === 'statements' ? 'active' : ''}" data-fin-sub="statements">Extractos <span class="fin-badge ${hasStmtAlert ? 'amber' : ''} ${stmtCount === 0 ? 'is-zero' : ''}">${stmtCount}</span></button>
       <button type="button" class="fin-subtab ${ctx.subTab === 'accounts' ? 'active' : ''}" data-fin-sub="accounts">Cuentas</button>
       <button type="button" class="fin-subtab ${ctx.subTab === 'analytics' ? 'active' : ''}" data-fin-sub="analytics">Árbol y Análisis</button>
       <button type="button" class="fin-subtab ${ctx.subTab === 'ledger' ? 'active' : ''}" data-fin-sub="ledger">Movimientos</button>
@@ -176,38 +170,17 @@ function renderAll() {
     <div id="fin-view-body"></div>
   `;
 
-  mountEl.querySelector('#fin-hdr-pull')?.addEventListener('click', () => ctx.pullFromAndroid());
-  mountEl.querySelector('#fin-hdr-sync')?.addEventListener('click', () => ctx.pullFromAndroid());
+  mountEl.querySelector('#fin-hdr-upload')?.addEventListener('click', () => ctx.openStatementUploadModal());
   mountEl.querySelector('#fin-hdr-cash')?.addEventListener('click', () => ctx.openQuickCashModal());
   mountEl.querySelectorAll('[data-fin-sub]').forEach((b) => b.addEventListener('click', () => ctx.switchSubTab(b.getAttribute('data-fin-sub'))));
 
   const body = mountEl.querySelector('#fin-view-body');
   if (ctx.subTab === 'inbox') renderInboxView(body, ctx);
-  else if (ctx.subTab === 'quarantine') renderQuarantineView(body, ctx);
+  else if (ctx.subTab === 'statements') renderStatementsView(body, ctx);
   else if (ctx.subTab === 'accounts') renderAccountsView(body, ctx);
   else if (ctx.subTab === 'analytics') renderAnalyticsView(body, ctx);
   else if (ctx.subTab === 'ledger') renderLedgerView(body, ctx);
   else if (ctx.subTab === 'settings') renderSettingsView(body, ctx);
-}
-
-function receiveAndroidPayload(encodedBase64Url) {
-  try {
-    const decoded = decodeAndroidPayload(encodedBase64Url);
-    const res = store.receiveAndroidPayload(decoded);
-    ctx.subTab = 'inbox';
-    if (res.newRawCount === 0 && res.duplicateCount === 0) {
-      ctx.toast('No hay notificaciones bancarias nuevas en el celular.');
-    } else if (res.waitingSelectionCount > 0) {
-      ctx.toast(`Recibidas ${res.newRawCount} notif. Marca la cuenta que deseas analizar.`, 'success');
-    } else {
-      ctx.toast(`Recibidas: ${res.parsedCount} mov., ${res.quarantineCount} cuarentena, ${res.duplicateCount} dup.`, 'success');
-    }
-    renderAll();
-    return res;
-  } catch (err) {
-    ctx.toast(`No se pudieron leer las notificaciones: ${err.message}`, 'error');
-    return null;
-  }
 }
 
 function scheduleDrivePush() {
@@ -251,31 +224,11 @@ function mount(el) {
   initSubscriptions();
   mountEl = el || document.getElementById('finanzasMount');
   renderAll();
-  if (window.__pendingFinNotifPayload) {
-    const pending = window.__pendingFinNotifPayload;
-    window.__pendingFinNotifPayload = null;
-    receiveAndroidPayload(pending);
-  }
-}
-
-function refreshChrome() {
-  updateBitacoraDot();
 }
 
 window.BitacoraFinanzas = {
   mount,
-  refreshChrome,
+  refreshChrome: updateBitacoraDot,
   getBadgeCount,
-  receiveAndroidPayload,
+  openUploadModal: (files = null) => ctx.openStatementUploadModal(files),
 };
-
-initSubscriptions();
-updateBitacoraDot();
-
-const existingMount = document.getElementById('finanzasMount');
-if (existingMount) mount(existingMount);
-if (window.__pendingFinNotifPayload) {
-  const pending = window.__pendingFinNotifPayload;
-  window.__pendingFinNotifPayload = null;
-  receiveAndroidPayload(pending);
-}

@@ -15,7 +15,6 @@ public final class MainActivity extends Activity {
     private String id, label;
     private int seconds;
     private boolean askedExact = false, askedNotifications = false, handled = false;
-    private boolean isNotifSetupView = false;
     private boolean strict = false;
     private String cancelIdsParam = null;
     private String batchItemsParam = null;
@@ -29,7 +28,6 @@ public final class MainActivity extends Activity {
         handled = false;
         askedExact = false;
         askedNotifications = false;
-        isNotifSetupView = false;
         strict = false;
         cancelIdsParam = null;
         batchItemsParam = null;
@@ -39,11 +37,6 @@ public final class MainActivity extends Activity {
         Uri u = i == null ? null : i.getData();
         String host = u == null ? null : u.getHost();
         String scheme = u == null ? null : u.getScheme();
-
-        if ("bitacora-alarm".equals(scheme) && "notifications".equals(host)) {
-            handleNotificationsIntent(u);
-            return;
-        }
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -83,7 +76,6 @@ public final class MainActivity extends Activity {
             message.setText("Activando alarmas estrictas…");
         } else if (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400 || "status".equals(op)) {
             handled = true;
-            isNotifSetupView = true;
             message.setText("Temporizadores");
             for (JSONObject v : NativeAlarms.all(this)) {
                 String key = v.optString("id");
@@ -109,7 +101,6 @@ public final class MainActivity extends Activity {
                     box.addView(cancel);
                 }
             }
-            addNotificationsSection(box);
         } else {
             message.setText("Activando «" + label + "»…");
         }
@@ -124,134 +115,6 @@ public final class MainActivity extends Activity {
         box.addView(backBtn);
 
         if (!handled) activate();
-    }
-
-    private void handleNotificationsIntent(Uri u) {
-        String op = u.getQueryParameter("op");
-        String ack = u.getQueryParameter("ack");
-        int limit = 25;
-        try {
-            String rawLimit = u.getQueryParameter("limit");
-            if (rawLimit != null) limit = Integer.parseInt(rawLimit);
-        } catch (RuntimeException ignored) {}
-
-        if (ack != null && !ack.trim().isEmpty()) {
-            NotificationStore.acknowledgeIds(this, ack);
-        }
-
-        if ("sync".equals(op) && NotificationStore.isListenerEnabled(this)) {
-            NotificationStore.SyncBatch batch = NotificationStore.buildSyncPayload(this, limit);
-            handled = true;
-            back("fin-notif=" + batch.encodedBase64Url);
-            return;
-        }
-
-        renderNotificationsSetupScreen();
-    }
-
-    private void renderNotificationsSetupScreen() {
-        handled = true;
-        isNotifSetupView = true;
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(28, 48, 28, 28);
-        message = new TextView(this);
-        message.setTextSize(19);
-        message.setText("Notificaciones Bancarias (Finanzas)");
-        box.addView(message);
-        addNotificationsSection(box);
-
-        Button backBtn = new Button(this);
-        backBtn.setText("Volver a Bitácora");
-        backBtn.setOnClickListener(v -> back(""));
-        box.addView(backBtn);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(box);
-        setContentView(scroll);
-    }
-
-    private void addNotificationsSection(LinearLayout box) {
-        boolean enabled = NotificationStore.isListenerEnabled(this);
-        int pending = NotificationStore.getPendingCount(this);
-
-        TextView header = new TextView(this);
-        header.setPadding(0, 32, 0, 8);
-        header.setTextSize(16);
-        header.setText("Finanzas · Lector de notificaciones\nEstado: " + (enabled ? "ACTIVO" : "PERMISO PENDIENTE") + " · En cola: " + pending);
-        box.addView(header);
-
-        TextView help = new TextView(this);
-        help.setTextSize(13);
-        help.setPadding(0, 0, 0, 12);
-        help.setText("Guarda en segundo plano solo notificaciones bancarias o de las apps que marques, y las envía a Bitácora sin perder ninguna.");
-        box.addView(help);
-
-        Button permBtn = new Button(this);
-        permBtn.setText(enabled ? "Abrir ajustes de acceso a notificaciones" : "Permitir acceso a notificaciones");
-        permBtn.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (Exception e) {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            }
-        });
-        box.addView(permBtn);
-
-        Button syncBtn = new Button(this);
-        syncBtn.setText("Enviar notificaciones a Bitácora (" + pending + ")");
-        syncBtn.setOnClickListener(v -> {
-            NotificationStore.SyncBatch batch = NotificationStore.buildSyncPayload(this, 25);
-            back("fin-notif=" + batch.encodedBase64Url);
-        });
-        box.addView(syncBtn);
-
-        Button testBtn = new Button(this);
-        testBtn.setText("Probar notificación de ejemplo (BNB)");
-        testBtn.setOnClickListener(v -> {
-            long now = System.currentTimeMillis();
-            String sampleTitle = "BNB Móvil · Débito QR";
-            String sampleBody = "Se realizó un débito de Bs 45,50 de tu cuenta ****4821. Glosa: Almuerzo prueba.";
-            String sampleId = NotificationFilter.deterministicId("bo.com.bnb.movil", now, sampleTitle, sampleBody);
-            NotificationStore.recordSeenApp(this, "bo.com.bnb.movil", "BNB Móvil", now);
-            NotificationStore.appendIfNew(this, sampleId, "bo.com.bnb.movil", "BNB Móvil", sampleTitle, sampleBody, now);
-            renderNotificationsSetupScreen();
-        });
-        box.addView(testBtn);
-
-        CheckBox captureAll = new CheckBox(this);
-        captureAll.setText("Capturar todas las apps (útil si tu banco usa un nombre poco común)");
-        captureAll.setChecked(NotificationStore.isCaptureAll(this));
-        captureAll.setOnCheckedChangeListener((btn, isChecked) -> NotificationStore.setCaptureAll(this, isChecked));
-        box.addView(captureAll);
-
-        JSONArray seen = NotificationStore.getSeenApps(this);
-        if (seen.length() > 0) {
-            TextView appsTitle = new TextView(this);
-            appsTitle.setPadding(0, 16, 0, 4);
-            appsTitle.setText("Apps detectadas (marca tus bancos para forzar captura):");
-            box.addView(appsTitle);
-
-            Set<String> allowed = NotificationStore.getAllowedPackages(this);
-            List<JSONObject> sorted = new ArrayList<>();
-            for (int i = 0; i < seen.length(); i++) {
-                JSONObject o = seen.optJSONObject(i);
-                if (o != null) sorted.add(o);
-            }
-            Collections.sort(sorted, (a, b) -> Long.compare(b.optLong("lastAt"), a.optLong("lastAt")));
-            int maxShow = Math.min(25, sorted.size());
-            for (int i = 0; i < maxShow; i++) {
-                JSONObject o = sorted.get(i);
-                String pkg = o.optString("pkg");
-                String app = o.optString("app", pkg);
-                int count = o.optInt("count", 1);
-                CheckBox cb = new CheckBox(this);
-                cb.setText(app + " (" + pkg + ") · " + count);
-                cb.setChecked(allowed.contains(pkg));
-                cb.setOnCheckedChangeListener((btn, checked) -> NotificationStore.setPackageAllowed(this, pkg, checked));
-                box.addView(cb);
-            }
-        }
     }
 
     private void activate() {
@@ -323,10 +186,6 @@ public final class MainActivity extends Activity {
 
     @Override public void onResume() {
         super.onResume();
-        if (isNotifSetupView) {
-            renderNotificationsSetupScreen();
-            return;
-        }
         if (message != null && !handled) activate();
     }
 

@@ -1,6 +1,6 @@
 /**
  * models.js — Modelos de datos, utilidades de moneda/fecha, árbol infinito de categorías
- * y reglas por defecto para apps móviles bancarias y billeteras de Bolivia.
+ * y catálogo de bancos de Bolivia para lectura de extractos bancarios (PDF/CSV).
  */
 
 export const SYSTEM_ADJUSTMENTS_ID = 'sys_adjustments';
@@ -241,22 +241,21 @@ export function flattenCategoryOptions(categories, { types = ['expense', 'income
   return out;
 }
 
-const DEFAULT_AMOUNT_RX = '(?:monto|importe|total|valor|por)?\\s*:?\\s*(Bs\\.?|BOB|USD|\\$us|US\\$|\\$)\\s*([0-9]{1,3}(?:[.,][0-9]{3})*(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?)';
-const DEFAULT_GLOSA_RX = '(?:glosa|concepto|detalle|descripción|descripcion|establecimiento|comercio|beneficiario|referencia)\\s*[:\\-]\\s*([^\\n\\r]{2,120})';
-const DEFAULT_DEBIT_KW = ['débito', 'debito', 'retiro', 'compra', 'pago', 'consumo', 'envío', 'envio', 'transferencia enviada', 'qr pagado', 'cargo', 'pagaste', 'enviaste'];
-const DEFAULT_CREDIT_KW = ['abono', 'depósito', 'deposito', 'acreditación', 'acreditacion', 'ingreso', 'recepción', 'recepcion', 'transferencia recibida', 'qr recibido', 'recibiste', 'crédito', 'credito'];
-const DEFAULT_ATM_KW = ['cajero', 'atm', 'retiro en efectivo', 'dispensador', 'retiro cajero'];
-
-/* Reglas por app móvil bancaria / billetera de Bolivia */
-export const DEFAULT_BANK_RULES = [
-  { id: 'rule_bnb', name: 'BNB Móvil', color: '#356E9E', appPatterns: ['bnb', 'bo.com.bnb'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_bg', name: 'GanaMóvil (Banco Ganadero)', color: '#2F7D63', appPatterns: ['ganamovil', 'ganadero', 'bg.com.bo', 'com.bg'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_bmsc', name: 'Mercantil Santa Cruz', color: '#458A5E', appPatterns: ['bmsc', 'mercantil'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_bisa', name: 'e-Bisa (Banco Bisa)', color: '#3B6E8C', appPatterns: ['ebisa', 'bisa'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_union', name: 'UNImóvil (Banco Unión)', color: '#2E6A8A', appPatterns: ['unimovil', 'uninet', 'bancounion', 'union'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_baneco', name: 'Banco Económico', color: '#B85D3B', appPatterns: ['baneco', 'economico'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_bancosol', name: 'BancoSol / Altoke', color: '#B8843B', appPatterns: ['bancosol', 'altoke'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_yape', name: 'Yape Bolivia', color: '#6E5A8A', appPatterns: ['yape'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_tigo', name: 'Tigo Money', color: '#2D6C9A', appPatterns: ['tigomoney', 'tigo money', 'tigo.money'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
-  { id: 'rule_bcp', name: 'BCP / Soli', color: '#395F8C', appPatterns: ['bcp', 'soli'], debitKeywords: DEFAULT_DEBIT_KW, creditKeywords: DEFAULT_CREDIT_KW, atmKeywords: DEFAULT_ATM_KW, amountRegex: DEFAULT_AMOUNT_RX, glosaRegex: DEFAULT_GLOSA_RX, enabled: true },
+/* Catálogo visual de bancos de Bolivia para extractos bancarios */
+export const BOLIVIAN_BANKS = [
+  { code: 'bcp', name: 'Banco de Crédito BCP', shortCode: 'BCP', color: '#002A8D', patterns: ['bcp', 'banco de credito', 'banco de crédito', 'extracto de cuenta por mes'] },
+  { code: 'bg', name: 'Banco Ganadero', shortCode: 'BG', color: '#2F7D63', patterns: ['banco ganadero', 'ganamovil', 'ganamóvil', 'gananet', 'bg.com.bo'] },
+  { code: 'bnb', name: 'BNB', shortCode: 'BNB', color: '#356E9E', patterns: ['banco nacional de bolivia', 'bnb'] },
+  { code: 'bmsc', name: 'Mercantil Santa Cruz', shortCode: 'BMSC', color: '#458A5E', patterns: ['mercantil santa cruz', 'bmsc'] },
+  { code: 'bisa', name: 'Banco BISA', shortCode: 'BISA', color: '#3B6E8C', patterns: ['banco bisa', 'ebisa', 'e-bisa', 'bisa'] },
+  { code: 'union', name: 'Banco Unión', shortCode: 'UNI', color: '#2E6A8A', patterns: ['banco union', 'banco unión', 'unimovil', 'unimóvil', 'uninet'] },
+  { code: 'baneco', name: 'Banco Económico', shortCode: 'BEC', color: '#B85D3B', patterns: ['banco economico', 'banco económico', 'baneco'] },
+  { code: 'bancosol', name: 'BancoSol', shortCode: 'SOL', color: '#B8843B', patterns: ['bancosol', 'banco solidario', 'altoke'] },
+  { code: 'fie', name: 'Banco FIE', shortCode: 'FIE', color: '#7D4E8C', patterns: ['banco fie', 'fienet', 'fie'] },
+  { code: 'generic', name: 'Banco (Extracto)', shortCode: 'BCO', color: '#5E7886', patterns: [] },
 ];
+
+export function getBankMeta(code) {
+  return BOLIVIAN_BANKS.find((b) => b.code === code) || BOLIVIAN_BANKS[BOLIVIAN_BANKS.length - 1];
+}
+
