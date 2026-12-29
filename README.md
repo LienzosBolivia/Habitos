@@ -15,7 +15,7 @@ Aplicación en español para hábitos, rutinas, tareas, proyectos, sesiones de e
 
 **Hoy** muestra primero la locomotora y la sesión de enfoque; después, el creador de tareas con selector rápido y buscador de tareas guardadas/anteriores (permite filtrar escribiendo cualquier letra, elegir o ejecutar con un solo clic y quitar sugerencias sin borrar el historial) y las tareas del día. Conserva el tren, las monedas, la ruleta y los controles de sesión.
 
-**Estadísticas** incluye períodos de 7, 30 y 90 días, comparación con el período anterior, tiempo ejecutando tareas, días con actividad, tareas completadas y progreso de proyectos. El tiempo de subtareas ya está incluido en su tarea; no se suma dos veces. Las rutinas nuevas guardan su fecha de creación; las antiguas mantienen el historial disponible.
+**Estadísticas** incluye períodos de 7, 30 y 90 días, comparación con el período anterior, tiempo ejecutando tareas, días con actividad, tareas completadas y progreso de proyectos. El tiempo de subtareas ya está incluido en su tarea; no se suma dos veces. Las rutinas nuevas guardan su fecha de creación; las antiguas mantienen el historial disponible. Tanto las **rutinas semanales** como los **hábitos diarios** permiten activar **«Tarea diferente por cada día»** (por ejemplo, lunes *Pecho*, martes *Pierna*, miércoles *Espalda*) y editarlos en línea con el botón **✎**.
 
 La **IA** presenta una propuesta editable: permite elegir tareas, modificar subtareas, descartar el plan y evitar nombres duplicados antes de guardar. Los servicios externos requieren sus conexiones y permisos habituales.
 

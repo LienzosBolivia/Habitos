@@ -820,3 +820,62 @@ test('mobile saved-task selector searches live, picks in one click, forgets with
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 }));
 
+test('mobile routines and habits support per-day custom tasks, inline edit, Hoy display, persistence and width',async()=>withPage(async page=>{
+  await page.evaluate(async()=>{
+    const ds=appTest.todayStr();
+    await appTest.seed({
+      habits:[{id:'hab_gym',text:'Entrenamiento',createdAt:ds}]
+    });
+  });
+  await page.locator('[data-tab="habitos"]').click();
+  const rForm=page.locator('form[data-action="add-routine"]');
+  await rForm.locator('input[name="routineText"]').fill('Gimnasio');
+  await rForm.locator('input[name="days"][value="1"]').locator('..').click();
+  await rForm.locator('input[name="days"][value="2"]').locator('..').click();
+  await rForm.locator('input[name="days"][value="3"]').locator('..').click();
+  await rForm.locator('input[name="perDayMode"]').check();
+  assert.equal(await rForm.locator('.routine-day-inputs').isVisible(),true);
+  assert.equal(await rForm.locator('[data-day-row="1"]').isVisible(),true);
+  assert.equal(await rForm.locator('[data-day-row="4"]').isVisible(),false);
+  await rForm.locator('input[name="dayTask_1"]').fill('Pecho');
+  await rForm.locator('input[name="dayTask_2"]').fill('Pierna');
+  await rForm.locator('input[name="dayTask_3"]').fill('Espalda');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await rForm.locator('button[type="submit"]').click();
+
+  const routineCard=page.locator('.routine-item').first();
+  assert.match(await routineCard.innerText(),/L · Pecho/);
+  assert.match(await routineCard.innerText(),/M · Pierna/);
+  assert.match(await routineCard.innerText(),/X · Espalda/);
+
+  await routineCard.locator('[data-action="edit-routine"]').click();
+  const rEdit=page.locator('form[data-action="save-schedule-edit"][data-kind="routine"]');
+  await rEdit.locator('input[name="dayTask_2"]').fill('Pierna y abdomen');
+  await rEdit.locator('input[name="days"][value="5"]').locator('..').click();
+  assert.equal(await rEdit.locator('[data-day-row="5"]').isVisible(),true);
+  await rEdit.locator('input[name="dayTask_5"]').fill('Cardio');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await rEdit.locator('button[type="submit"]').click();
+  assert.match(await page.locator('.routine-item').first().innerText(),/M · Pierna y abdomen/);
+  assert.match(await page.locator('.routine-item').first().innerText(),/V · Cardio/);
+
+  await page.locator('[data-action="edit-habit"][data-id="hab_gym"]').click();
+  const hEdit=page.locator('form[data-action="save-schedule-edit"][data-kind="habit"]');
+  await hEdit.locator('input[name="perDayMode"]').check();
+  const todayDow=await page.evaluate(()=>new Date(appTest.todayStr()+'T12:00:00').getDay());
+  await hEdit.locator('input[name="dayTask_'+todayDow+'"]').fill('Full body hoy');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await hEdit.locator('button[type="submit"]').click();
+
+  await page.locator('[data-tab="hoy"]').click();
+  assert.match(await page.locator('.task-list').innerText(),/Entrenamiento · Full body hoy/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+
+  await page.evaluate(()=>appTest.persist());
+  await page.reload();await page.waitForFunction(()=>window.appTest);await page.evaluate(()=>appTest.init());await page.waitForFunction(()=>appTest.ready);
+  assert.match(await page.locator('.task-list').innerText(),/Entrenamiento · Full body hoy/);
+  await page.locator('[data-tab="habitos"]').click();
+  assert.match(await page.locator('.routine-item').first().innerText(),/V · Cardio/);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+}));
+

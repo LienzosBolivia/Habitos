@@ -27,7 +27,7 @@ function openApp(){
       get calendar(){return calendarSession;},get calendarError(){return calendarError;},
       setCalendar(v){calendarSession=v;},
       init,initDB,defaultState,persist,storageGet,storageSet,dbSet,dbGet,dbReadAllWithCursor,
-      getTasksForDate,dayStats,
+      getTasksForDate,dayStats,addRoutine,updateRoutine,updateHabit,itemTextForDay,
       handleAuthClick,ensureToken,requestDriveAuthorization,restoreDriveAuthorization,expireDriveAuthorization,driveTokenValid,silentTokenRenew,saveDriveSession,loadDriveSession,fetchDrive,disconnectDrive,failDriveAuthAttempt,
     get authAttempt(){return driveAuthAttempt;},get authToken(){return driveAccessToken;},get authExpiry(){return driveTokenExpiry;},get authEmail(){return driveUserEmail;},get identityPending(){return driveIdentityPending;},
     restoreAuthForTest(){driveSessionLoaded=false;restoreDriveAuthorization();},
@@ -1575,6 +1575,54 @@ test('task creator UI searches live, adds once on pick, and starts in one click 
   d.querySelector('[data-action="pick-and-play-saved-task"][data-text="Programación web"]').click();
   assert.equal(a.state.tracking.status,'task');
   assert.equal(a.state.oneoff.find(o=>o.id===a.state.tracking.taskId).text,'Programación web');
+}));
+
+test('routines and habits resolve per-day custom tasks, preserve ids/history on edit, prune removed days and validate backups',()=>fixture(async({a})=>{
+  const ds='2026-12-28'; // lunes
+  await a.seed({
+    habits:[{id:'hab_1',text:'Ejercicio',createdAt:ds}],
+    log:{[ds]:{hab_1:true}}
+  });
+  const rid=a.addRoutine('Gimnasio',[1,2,3,5],'07:00',{1:'Pecho',2:'Pierna',3:'Espalda',6:'Ignorado'});
+  assert.ok(rid);
+  const mon=a.getTasksForDate('2026-12-28').find(t=>t.id===rid);
+  const tue=a.getTasksForDate('2026-12-29').find(t=>t.id===rid);
+  const wed=a.getTasksForDate('2026-12-30').find(t=>t.id===rid);
+  const fri=a.getTasksForDate('2027-01-01').find(t=>t.id===rid);
+  const sat=a.getTasksForDate('2027-01-02').find(t=>t.id===rid);
+  assert.equal(mon.text,'Gimnasio · Pecho');
+  assert.equal(tue.text,'Gimnasio · Pierna');
+  assert.equal(wed.text,'Gimnasio · Espalda');
+  assert.equal(fri.text,'Gimnasio');
+  assert.equal(sat,undefined);
+  assert.equal(a.state.routines[0].dayTasks['6'],undefined);
+
+  assert.equal(a.updateRoutine(rid,'Gym',[1,3],'08:00',{1:'Pecho fuerte',2:'Pierna',3:'Espalda'}),true);
+  assert.equal(a.state.routines[0].id,rid);
+  assert.equal(a.state.routines[0].dayTasks['2'],undefined);
+  assert.equal(a.getTasksForDate('2026-12-28').find(t=>t.id===rid).text,'Gym · Pecho fuerte');
+  assert.equal(a.getTasksForDate('2026-12-29').find(t=>t.id===rid),undefined);
+
+  assert.equal(a.updateHabit('hab_1','Entreno','06:30',{1:'Push',2:'Pull'}),true);
+  assert.equal(a.state.habits[0].id,'hab_1');
+  assert.equal(a.state.habits[0].createdAt,ds);
+  assert.equal(a.state.log[ds].hab_1,true);
+  assert.equal(a.getTasksForDate('2026-12-28').find(t=>t.id==='hab_1').text,'Entreno · Push');
+  assert.equal(a.getTasksForDate('2026-12-29').find(t=>t.id==='hab_1').text,'Entreno · Pull');
+  assert.equal(a.getTasksForDate('2026-12-30').find(t=>t.id==='hab_1').text,'Entreno');
+
+  const backup=await a.buildMasterBackupJSON();
+  assert.ok(a.validateBackup(backup));
+  const badKey=JSON.parse(JSON.stringify(backup));
+  badKey.state.routines[0].dayTasks['9']='Inválido';
+  assert.throws(()=>a.validateBackup(badKey),/Tareas por día/);
+  const badVal=JSON.parse(JSON.stringify(backup));
+  badVal.state.habits[0].dayTasks['1']=123;
+  assert.throws(()=>a.validateBackup(badVal),/Tareas por día/);
+
+  assert.equal(a.updateRoutine(rid,'Gym',[1,3],'08:00',undefined),true);
+  assert.equal(a.state.routines[0].dayTasks,undefined);
+  assert.equal(a.getTasksForDate('2026-12-28').find(t=>t.id===rid).text,'Gym');
 }));
 
 

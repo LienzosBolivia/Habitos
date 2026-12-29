@@ -788,7 +788,7 @@
     border-radius:var(--radius-md);
     padding:12px 14px;
     margin-bottom:8px;
-    display:flex; align-items:center; gap:10px;
+    display:flex; flex-wrap:wrap; align-items:center; gap:10px;
   }
   .routine-item-body{flex:1; min-width:0;}
   .routine-item-text{font-size:14px; color:var(--text-light); font-weight:500;}
@@ -799,17 +799,74 @@
     font-family:var(--font-mono); font-size:10px;
     background:var(--done-dim); color:var(--done);
     border-radius:20px; padding:2px 8px;
+    max-width:100%; overflow-wrap:anywhere;
   }
   .routine-time-chip{
     font-family:var(--font-mono); font-size:10px;
     color:var(--brass-300); background:rgba(168,123,60,0.12);
     border-radius:20px; padding:2px 8px;
   }
+  .routine-edit-btn{
+    background:none; border:1px solid var(--ink-650);
+    color:var(--text-muted); font-size:13px; line-height:1;
+    cursor:pointer; padding:4px 7px; border-radius:var(--radius-sm);
+    transition:color .15s, border-color .15s, background .15s;
+  }
+  .routine-edit-btn:hover{color:var(--brass-300); border-color:var(--brass-500); background:rgba(201,151,74,0.1);}
   .routine-delete-btn{
     background:none; border:none;
     color:var(--text-faint); font-size:18px; cursor:pointer; padding:0 2px;
   }
   .routine-delete-btn:hover{color:var(--missed);}
+  .routine-perday-toggle{
+    display:inline-flex; align-items:center; gap:7px;
+    font-size:12px; color:var(--text-light); cursor:pointer;
+    user-select:none;
+  }
+  .routine-perday-toggle input[type="checkbox"]{
+    width:15px; height:15px; accent-color:var(--brass-500); cursor:pointer;
+  }
+  .routine-day-inputs{
+    display:flex; flex-direction:column; gap:6px;
+    width:100%; max-width:100%; margin-top:4px; padding:10px;
+    border-radius:var(--radius-sm);
+    background:rgba(10,27,39,0.45);
+    border:1px solid var(--ink-700);
+  }
+  .routine-day-inputs[hidden],.routine-day-row[hidden],.routine-day-hint[hidden]{display:none;}
+  .routine-day-row{
+    display:flex; align-items:center; gap:8px; width:100%; min-width:0;
+  }
+  .routine-day-label{
+    width:76px; flex:none; font-family:var(--font-mono);
+    font-size:11.5px; color:var(--brass-300);
+  }
+  .routine-day-row input[type="text"]{
+    flex:1; min-width:0; width:100%;
+    padding:7px 10px; font-size:13px;
+    background:var(--ink-800-solid); border:1px solid var(--ink-700);
+    color:var(--text-light); border-radius:var(--radius-sm);
+  }
+  .routine-day-hint{font-size:11.5px; color:var(--text-muted);}
+  .schedule-edit-form{
+    width:100%; max-width:100%; margin-top:10px; padding-top:10px;
+    border-top:1px solid var(--ink-700);
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .schedule-edit-form input[type="text"]{
+    background:var(--ink-800-solid); border:1px solid var(--ink-700);
+    color:var(--text-light); padding:9px 10px;
+    border-radius:var(--radius-sm); font-size:13.5px; min-width:0;
+  }
+  .schedule-edit-form input[type="time"]{
+    background:var(--ink-800-solid); border:1px solid var(--ink-700);
+    color:var(--text-light); padding:9px 10px;
+    border-radius:var(--radius-sm); font-size:13.5px;
+    font-family:var(--font-mono); color-scheme:dark;
+  }
+  .schedule-edit-actions{
+    display:flex; gap:8px; flex-wrap:wrap;
+  }
   .add-form input[type="time"]{
     background:var(--ink-800-solid);
     border:1px solid var(--ink-700);
@@ -1929,6 +1986,7 @@
     { label:"S", day:6 },
     { label:"D", day:0 }
   ];
+  var DAY_FULL = { 1:"Lunes", 2:"Martes", 3:"Miércoles", 4:"Jueves", 5:"Viernes", 6:"Sábado", 0:"Domingo" };
 
   var ICON_CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 13 10 18 19 7"/></svg>';
   var ICON_X     = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>';
@@ -4578,6 +4636,7 @@ function defaultState(){
 
   function getTasksForDate(ds){
     var tasks = [];
+    var dayOfWeek = strToDate(ds).getDay();
     /* Hábitos diarios */
     state.habits.forEach(function(h){
       if (h.archivedAt && ds > h.archivedAt) return;
@@ -4593,7 +4652,7 @@ function defaultState(){
             return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]) };
         }) : [];
                         /* Aquí le inyectamos la "routineTime" para que el hábito muestre la hora visualmente */
-        tasks.push({ id:h.id, text:h.text, type:"habit", routineTime: h.time || null, subtasks: habitSubs });
+        tasks.push({ id:h.id, text:itemTextForDay(h, dayOfWeek), type:"habit", routineTime: h.time || null, subtasks: habitSubs });
       }
     });
     /* Tareas one-off */
@@ -4601,7 +4660,6 @@ function defaultState(){
       if (o.date === ds) tasks.push({ id:o.id, text:o.text, type:"oneoff", subtasks: o.subtasks, purchased: !!o.purchased });
     });
     /* Rutinas semanales */
-    var dayOfWeek = strToDate(ds).getDay();
     state.routines.forEach(function(r){
       if (r.isPaused && ds >= todayStr()) return; /* rutinas por día de semana: siempre se muestran en días pasados */
       if (r.days && r.days.indexOf(dayOfWeek) !== -1){
@@ -4614,7 +4672,7 @@ function defaultState(){
         }).map(function(s){
             return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]) };
         }) : [];
-        tasks.push({ id:r.id, text:r.text, type:"routine", routineTime: r.time || null, subtasks: routineSubs });
+        tasks.push({ id:r.id, text:itemTextForDay(r, dayOfWeek), type:"routine", routineTime: r.time || null, subtasks: routineSubs });
       }
     });
     /* Inyectar las tareas de todos los proyectos elegidos para esta fecha. */
@@ -4892,21 +4950,101 @@ function defaultState(){
   }
 
   /* ===================== Rutinas ===================== */
-  function addRoutine(text, days, time){
+  var editingScheduleKey = null;
+
+  function sanitizeDayTasks(raw, allowedDays){
+    if (!isRecord(raw)) return undefined;
+    var out = {}, count = 0;
+    Object.keys(raw).forEach(function(k){
+      if (!/^[0-6]$/.test(k)) return;
+      var d = parseInt(k, 10);
+      if (Array.isArray(allowedDays) && allowedDays.indexOf(d) === -1) return;
+      if (typeof raw[k] !== "string") return;
+      var v = raw[k].trim().slice(0, 100);
+      if (v){ out[k] = v; count++; }
+    });
+    return count > 0 ? out : undefined;
+  }
+
+  function itemTextForDay(item, dsOrDay){
+    if (!item) return "";
+    var day = typeof dsOrDay === "number" ? dsOrDay : strToDate(dsOrDay).getDay();
+    var dt = (item.dayTasks && typeof item.dayTasks[String(day)] === "string") ? item.dayTasks[String(day)].trim() : "";
+    if (!dt) return item.text;
+    var base = (item.text || "").trim();
+    if (!base || dt.toLowerCase() === base.toLowerCase()) return dt;
+    return base + " · " + dt;
+  }
+
+  function addRoutine(text, days, time, dayTasks){
     text = (text || "").trim();
-    if (!text || !days || days.length === 0){
+    days = Array.isArray(days) ? days.filter(function(d, idx, arr){
+      return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === idx;
+    }) : [];
+    if (!text || days.length === 0){
       showToast("Escribe un nombre y elige al menos un día.");
-      return;
+      return null;
     }
-    state.routines.push({ id: uid(), text: text, days: days, time: time || "", createdAt: todayStr() });
+    var r = { id: uid(), text: text, days: days, time: time || "", createdAt: todayStr() };
+    var cleaned = sanitizeDayTasks(dayTasks, days);
+    if (cleaned) r.dayTasks = cleaned;
+    state.routines.push(r);
     persist();
+    queueCalendarSync();
     renderActiveTab();
     showToast("Rutina agregada.");
+    return r.id;
+  }
+
+  function updateRoutine(id, text, days, time, dayTasks){
+    var r = state.routines.find(function(x){ return x.id === id; });
+    if (!r) return false;
+    text = (text || "").trim();
+    days = Array.isArray(days) ? days.filter(function(d, idx, arr){
+      return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === idx;
+    }) : [];
+    if (!text || days.length === 0){
+      showToast("Escribe un nombre y elige al menos un día.");
+      return false;
+    }
+    r.text = text;
+    r.days = days;
+    r.time = time || "";
+    var cleaned = sanitizeDayTasks(dayTasks, days);
+    if (cleaned) r.dayTasks = cleaned; else delete r.dayTasks;
+    editingScheduleKey = null;
+    persist();
+    queueCalendarSync();
+    renderActiveTab();
+    showToast("Rutina actualizada.");
+    return true;
+  }
+
+  function updateHabit(id, text, time, dayTasks){
+    var h = state.habits.find(function(x){ return x.id === id; });
+    if (!h) return false;
+    text = (text || "").trim();
+    if (!text){
+      showToast("Escribe un nombre para el hábito.");
+      return false;
+    }
+    h.text = text;
+    if (time) h.time = time; else delete h.time;
+    var cleaned = sanitizeDayTasks(dayTasks);
+    if (cleaned) h.dayTasks = cleaned; else delete h.dayTasks;
+    editingScheduleKey = null;
+    persist();
+    queueCalendarSync();
+    renderActiveTab();
+    showToast("Hábito actualizado.");
+    return true;
   }
 
   function deleteRoutine(id){
     state.routines = state.routines.filter(function(r){ return r.id !== id; });
+    if (editingScheduleKey === "routine:" + id) editingScheduleKey = null;
     persist();
+    queueCalendarSync();
     renderActiveTab();
     showToast("Rutina eliminada.");
   }
@@ -5709,7 +5847,7 @@ function defaultState(){
         var t = allT.find(function(x){ return x.id === id; });
         if (!t) {
           var hr = state.habits.find(function(x){ return x.id === id; }) || state.routines.find(function(x){ return x.id === id; });
-          if (hr) taskText = hr.text;
+          if (hr) taskText = itemTextForDay(hr, ds);
         }
         if (t) {
           taskText = t.text;
@@ -6926,6 +7064,60 @@ function defaultState(){
   }
 
   /* ===================== Render: pestaña Hábitos ===================== */
+  function renderPerDayInputsHtml(selectedDays, dayTasks, perDayOn, allDays){
+    var sel = Array.isArray(selectedDays) ? selectedDays : [];
+    var rows = DAY_UI.map(function(d){
+      var val = (dayTasks && typeof dayTasks[String(d.day)] === "string") ? dayTasks[String(d.day)] : "";
+      var hideRow = !allDays && sel.indexOf(d.day) === -1;
+      return (
+        '<div class="routine-day-row" data-day-row="' + d.day + '"' + (hideRow ? ' hidden' : '') + '>' +
+          '<span class="routine-day-label">' + DAY_FULL[d.day] + '</span>' +
+          '<input type="text" name="dayTask_' + d.day + '" maxlength="100" value="' + escapeHtml(val) + '" placeholder="Ej. Pecho (vacío = nombre general)" />' +
+        '</div>'
+      );
+    }).join("");
+    var hint = allDays ? '' : '<div class="routine-day-hint"' + (sel.length ? ' hidden' : '') + '>Marca arriba los días para escribir la tarea de cada uno.</div>';
+    return '<div class="routine-day-inputs"' + (perDayOn ? '' : ' hidden') + '>' + hint + rows + '</div>';
+  }
+  function syncPerDayForm(form){
+    if (!form) return;
+    var toggle = form.querySelector('input[name="perDayMode"]');
+    var box = form.querySelector('.routine-day-inputs');
+    if (!toggle || !box) return;
+    box.hidden = !toggle.checked;
+    if (form.getAttribute("data-perday-form") !== "habit"){
+      var checked = [];
+      form.querySelectorAll('input[name="days"]:checked').forEach(function(cb){
+        checked.push(parseInt(cb.value, 10));
+      });
+      var hint = box.querySelector('.routine-day-hint');
+      if (hint) hint.hidden = checked.length > 0;
+      box.querySelectorAll('[data-day-row]').forEach(function(row){
+        var day = parseInt(row.getAttribute("data-day-row"), 10);
+        row.hidden = checked.indexOf(day) === -1;
+      });
+    }
+  }
+  function collectDayTasksFromForm(form, allowedDays){
+    var toggle = form.querySelector('input[name="perDayMode"]');
+    if (!toggle || !toggle.checked) return undefined;
+    var raw = {};
+    DAY_UI.forEach(function(d){
+      var el = form.elements["dayTask_" + d.day];
+      if (el && el.value) raw[String(d.day)] = el.value;
+    });
+    return sanitizeDayTasks(raw, allowedDays);
+  }
+  function renderDayTaskChipsHtml(item, filterDays){
+    return DAY_UI.filter(function(d){
+      if (filterDays) return filterDays.indexOf(d.day) !== -1;
+      return !!(item.dayTasks && typeof item.dayTasks[String(d.day)] === "string" && item.dayTasks[String(d.day)].trim());
+    }).map(function(d){
+      var dt = (item.dayTasks && typeof item.dayTasks[String(d.day)] === "string") ? item.dayTasks[String(d.day)].trim() : "";
+      return '<span class="routine-day-chip">' + d.label + (dt ? ' · ' + escapeHtml(dt) : '') + '</span>';
+    }).join("");
+  }
+
   function renderHabitos(){
     /* --- Hábitos diarios --- */
     var active = state.habits.filter(function(h){ return !h.archivedAt; });
@@ -6937,16 +7129,33 @@ function defaultState(){
         var streak = habitStreak(h);
         var rate   = habitCompletionRate(h);
         var rewardTag=rpgState().forged[h.id]||streak>=90?"🏆 Forjado":"+"+getHabitDailyReward(Math.max(1,streak))+" 🪙/día";
+        var hDayChips = renderDayTaskChipsHtml(h, null);
+        var hHasDayTasks = !!(h.dayTasks && Object.keys(h.dayTasks).length > 0);
+        var hEditHtml = editingScheduleKey === "habit:" + h.id ? (
+          '<form class="schedule-edit-form" data-action="save-schedule-edit" data-kind="habit" data-id="' + h.id + '" data-perday-form="habit">' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">' +
+              '<input type="text" name="editText" value="' + escapeHtml(h.text) + '" placeholder="Nombre del hábito" maxlength="120" required style="flex:1;min-width:160px;" />' +
+              '<input type="time" name="editTime" value="' + escapeHtml(h.time || "") + '" title="Hora opcional" style="width:120px;" />' +
+            '</div>' +
+            '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (hHasDayTasks ? 'checked' : '') + ' /><span>Tarea diferente por cada día</span></label>' +
+            renderPerDayInputsHtml(null, h.dayTasks, hHasDayTasks, true) +
+            '<div class="schedule-edit-actions">' +
+              '<button type="submit" class="primary">Guardar</button>' +
+              '<button type="button" class="btn-secondary" data-action="cancel-schedule-edit">Cancelar</button>' +
+            '</div>' +
+          '</form>'
+        ) : '';
         return (
           '<div class="habit-row">' +
             '<div class="hr-top">' +
               '<div class="hr-text" style="' + (h.isPaused ? 'color:var(--text-muted); text-decoration:line-through;' : '') + '">' + escapeHtml(h.text) + '</div>' +
-              '<div style="display:flex; gap:12px; align-items:center;">' +
+              '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">' +
                 '<label class="switch-toggle" title="Activar/Desactivar">' +
                   '<input type="checkbox" data-action="toggle-pause-habit" data-id="' + h.id + '" ' + (h.isPaused ? '' : 'checked') + ' />' +
                   '<div class="switch-track"></div>' +
                   '<div class="switch-label-txt">' + (h.isPaused ? 'Pausado' : 'Activo') + '</div>' +
                 '</label>' +
+                '<button type="button" class="routine-edit-btn" data-action="edit-habit" data-id="' + h.id + '" title="Editar hábito y tareas por día" aria-label="Editar hábito">✎</button>' +
                 '<button class="hr-archive" data-action="archive-habit" data-id="' + h.id + '">Archivar</button>' +
               '</div>' +
             '</div>' +
@@ -6956,6 +7165,8 @@ function defaultState(){
               '<span>Desde: <b>' + formatDateShort(h.createdAt) + '</b></span>' +
               '<span>Pago: <b>' + rewardTag + '</b></span>' +
             '</div>' +
+            (hDayChips ? '<div class="routine-item-meta">' + hDayChips + '</div>' : '') +
+            hEditHtml +
           '</div>'
         );
       }).join("");
@@ -6963,9 +7174,9 @@ function defaultState(){
 
     /* --- Rutinas semanales --- */
     var routineFormHtml = (
-      '<form class="add-form" style="flex-direction:column;align-items:flex-start;gap:10px;" data-action="add-routine">' +
+      '<form class="add-form" style="flex-direction:column;align-items:flex-start;gap:10px;" data-action="add-routine" data-perday-form="routine">' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">' +
-          '<input type="text" name="routineText" placeholder="Nombre de la rutina" maxlength="100" required style="flex:1;min-width:160px;" />' +
+          '<input type="text" name="routineText" placeholder="Nombre de la rutina (ej. Gimnasio)" maxlength="100" required style="flex:1;min-width:160px;" />' +
           '<input type="time" name="routineTime" title="Hora opcional" style="width:120px;" />' +
         '</div>' +
         '<div style="width:100%;">' +
@@ -6980,6 +7191,8 @@ function defaultState(){
               );
             }).join("") +
           '</div>' +
+          '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" /><span>Tarea diferente por cada día</span></label>' +
+          renderPerDayInputsHtml([], null, false, false) +
         '</div>' +
         '<button type="submit" class="primary" style="align-self:flex-start;">Agregar rutina</button>' +
       '</form>'
@@ -6990,25 +7203,52 @@ function defaultState(){
       routineListHtml = '<div class="empty-state"><strong>Sin rutinas configuradas.</strong>Crea una para que aparezca automáticamente en los días que elijas.</div>';
     } else {
       routineListHtml = state.routines.map(function(r){
-        var dayChips = r.days.map(function(d){
-          var lbl = DAY_UI.find(function(x){ return x.day === d; });
-          return '<span class="routine-day-chip">' + (lbl ? lbl.label : d) + '</span>';
-        }).join("");
+        var dayChips = renderDayTaskChipsHtml(r, r.days || []);
         var timeChip = r.time ? '<span class="routine-time-chip">⏱ ' + escapeHtml(r.time) + '</span>' : "";
+        var rHasDayTasks = !!(r.dayTasks && Object.keys(r.dayTasks).length > 0);
+        var rEditHtml = editingScheduleKey === "routine:" + r.id ? (
+          '<form class="schedule-edit-form" data-action="save-schedule-edit" data-kind="routine" data-id="' + r.id + '" data-perday-form="routine">' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">' +
+              '<input type="text" name="editText" value="' + escapeHtml(r.text) + '" placeholder="Nombre de la rutina" maxlength="100" required style="flex:1;min-width:160px;" />' +
+              '<input type="time" name="editTime" value="' + escapeHtml(r.time || "") + '" title="Hora opcional" style="width:120px;" />' +
+            '</div>' +
+            '<div style="width:100%;">' +
+              '<div class="day-picker">' +
+                DAY_UI.map(function(d){
+                  var checked = (r.days || []).indexOf(d.day) !== -1;
+                  return (
+                    '<label class="day-btn-label">' +
+                      '<input type="checkbox" name="days" value="' + d.day + '"' + (checked ? ' checked' : '') + ' />' +
+                      '<span class="day-btn-chip">' + d.label + '</span>' +
+                    '</label>'
+                  );
+                }).join("") +
+              '</div>' +
+              '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (rHasDayTasks ? 'checked' : '') + ' /><span>Tarea diferente por cada día</span></label>' +
+              renderPerDayInputsHtml(r.days || [], r.dayTasks, rHasDayTasks, false) +
+            '</div>' +
+            '<div class="schedule-edit-actions">' +
+              '<button type="submit" class="primary">Guardar</button>' +
+              '<button type="button" class="btn-secondary" data-action="cancel-schedule-edit">Cancelar</button>' +
+            '</div>' +
+          '</form>'
+        ) : '';
         return (
           '<div class="routine-item">' +
             '<div class="routine-item-body">' +
               '<div class="routine-item-text" style="' + (r.isPaused ? 'color:var(--text-muted); text-decoration:line-through;' : '') + '">' + escapeHtml(r.text) + '</div>' +
               '<div class="routine-item-meta">' + dayChips + timeChip + '</div>' +
             '</div>' +
-            '<div style="display:flex; gap:12px; align-items:center;">' +
+            '<div style="display:flex; gap:8px; align-items:center;">' +
               '<label class="switch-toggle" title="Activar/Desactivar">' +
                 '<input type="checkbox" data-action="toggle-pause-habit" data-id="' + r.id + '" ' + (r.isPaused ? '' : 'checked') + ' />' +
                 '<div class="switch-track"></div>' +
                 '<div class="switch-label-txt">' + (r.isPaused ? 'Pausado' : 'Activo') + '</div>' +
               '</label>' +
+              '<button type="button" class="routine-edit-btn" data-action="edit-routine" data-id="' + r.id + '" title="Editar rutina" aria-label="Editar rutina">✎</button>' +
               '<button class="routine-delete-btn" data-action="delete-routine" data-id="' + r.id + '" title="Eliminar rutina">&times;</button>' +
             '</div>' +
+            rEditHtml +
           '</div>'
         );
       }).join("");
@@ -7238,15 +7478,15 @@ function defaultState(){
   /* ===================== Constancia de hábitos (solo habits + routines) ===================== */
   function getHabitRoutineTasksForDate(ds){
     var tasks = [];
+    var dayOfWeek = strToDate(ds).getDay();
     state.habits.forEach(function(h){
       if (h.archivedAt && ds > h.archivedAt) return;
       if (!habitVisibleOn(h, ds)) return;
-      if (ds >= h.createdAt) tasks.push({ id: h.id, text: h.text, type: "habit" });
+      if (ds >= h.createdAt) tasks.push({ id: h.id, text: itemTextForDay(h, dayOfWeek), type: "habit" });
     });
-    var dayOfWeek = strToDate(ds).getDay();
     state.routines.forEach(function(r){
       if (r.isPaused && ds >= todayStr()) return; /* rutinas por día de semana: siempre se muestran en días pasados */
-      if (r.days && r.days.indexOf(dayOfWeek) !== -1) tasks.push({ id: r.id, text: r.text, type: "routine" });
+      if (r.days && r.days.indexOf(dayOfWeek) !== -1) tasks.push({ id: r.id, text: itemTextForDay(r, dayOfWeek), type: "routine" });
     });
     return tasks;
   }
@@ -8503,6 +8743,12 @@ function defaultState(){
         if (item.tasks) checkItems(item.tasks, false);
         if (item.subtasks) checkItems(item.subtasks, false);
         if (item.days && (!Array.isArray(item.days) || item.days.some(function(d){ return !Number.isInteger(d) || d < 0 || d > 6; }))) throw new Error("Días de rutina inválidos.");
+        if (item.dayTasks !== undefined){
+          if (!isRecord(item.dayTasks)) throw new Error("Tareas por día inválidas.");
+          Object.keys(item.dayTasks).forEach(function(k){
+            if (!/^[0-6]$/.test(k) || typeof item.dayTasks[k] !== "string" || item.dayTasks[k].length > 120) throw new Error("Tareas por día inválidas.");
+          });
+        }
       });
     }
     checkItems(st.habits.concat(st.oneoff, st.routines), false); checkItems(st.projects, true);
@@ -9058,6 +9304,20 @@ function defaultState(){
     } else if (action === "archive-habit"){
       archiveHabit(el.getAttribute("data-id"));
 
+    } else if (action === "edit-routine"){
+      var erKey = "routine:" + el.getAttribute("data-id");
+      editingScheduleKey = (editingScheduleKey === erKey) ? null : erKey;
+      renderActiveTab();
+
+    } else if (action === "edit-habit"){
+      var ehKey = "habit:" + el.getAttribute("data-id");
+      editingScheduleKey = (editingScheduleKey === ehKey) ? null : ehKey;
+      renderActiveTab();
+
+    } else if (action === "cancel-schedule-edit"){
+      editingScheduleKey = null;
+      renderActiveTab();
+
     } else if (action === "delete-routine"){
       deleteRoutine(el.getAttribute("data-id"));
 
@@ -9493,6 +9753,11 @@ function defaultState(){
 
   /* ===================== Eventos: changes (Inputs y Selects) ===================== */
   document.addEventListener("change", function(e){
+    var perDayForm = e.target.closest && e.target.closest("[data-perday-form]");
+    if (perDayForm && (e.target.name === "perDayMode" || e.target.name === "days")){
+      syncPerDayForm(perDayForm);
+      return;
+    }
     if (e.target.getAttribute("data-action") === "select-project"){
       var ds = e.target.getAttribute("data-date");
       var id = e.target.getAttribute("data-id");
@@ -9568,8 +9833,30 @@ function defaultState(){
       var checkboxes = routineForm.querySelectorAll('input[name="days"]:checked');
       var rdays = [];
       for (var i = 0; i < checkboxes.length; i++){ rdays.push(parseInt(checkboxes[i].value, 10)); }
-      addRoutine(rtext, rdays, rtime);
-      routineForm.reset();
+      var rDayTasks = collectDayTasksFromForm(routineForm, rdays);
+      var createdId = addRoutine(rtext, rdays, rtime, rDayTasks);
+      if (createdId){
+        routineForm.reset();
+        syncPerDayForm(routineForm);
+      }
+      return;
+    }
+    /* Editar rutina o hábito */
+    var editScheduleForm = e.target.closest('[data-action="save-schedule-edit"]');
+    if (editScheduleForm){
+      e.preventDefault();
+      var kind = editScheduleForm.getAttribute("data-kind");
+      var eid = editScheduleForm.getAttribute("data-id");
+      var etext = editScheduleForm.elements["editText"].value;
+      var etime = editScheduleForm.elements["editTime"].value;
+      if (kind === "routine"){
+        var echecks = editScheduleForm.querySelectorAll('input[name="days"]:checked');
+        var edays = [];
+        for (var j = 0; j < echecks.length; j++){ edays.push(parseInt(echecks[j].value, 10)); }
+        updateRoutine(eid, etext, edays, etime, collectDayTasksFromForm(editScheduleForm, edays));
+      } else if (kind === "habit"){
+        updateHabit(eid, etext, etime, collectDayTasksFromForm(editScheduleForm));
+      }
       return;
     }
     /* Proyecto */
