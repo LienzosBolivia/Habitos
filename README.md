@@ -129,7 +129,7 @@ En **Hoy → Proyectos del día**, abre la barra desplegable (cerrada por defect
 
 El habitáculo de Hoy reemplaza el antiguo Seguimiento de hoy por **🤖 Control por IA (Copiar / Pegar)**, un panel seguro de dos cuadros de texto compatible con cualquier modelo de lenguaje (ChatGPT, Claude, Gemini, etc.) sin compartir credenciales ni claves de API:
 
-1. **Cuadro 1 (Copiar prompt):** genera un prompt dinámico con la fecha/hora actual, tus **tareas, hábitos y rutinas** vigentes (incluyendo `dayTasks` por día de la semana) y el esquema JSON exacto. **Nunca incluye proyectos, evidencias, monedas ni historial de cumplimiento.**
+1. **Cuadro 1 (Copiar prompt):** genera un prompt dinámico con la fecha/hora actual, el esquema JSON exacto y un resumen amplio de tu agenda: **últimos 15 días + todas las tareas futuras** (pendientes y completadas como contexto de solo lectura), **hábitos y rutinas** con su constancia de los últimos 15 días (`doneLast15d`) y `dayTasks` por día, **tareas frecuentes** (`savedTasks`), y el mapa de **horarios ocupados de los próximos 15 días** (`occupiedTimeSlotsNext15Days`) para que la IA evite cruzar horas. **Nunca incluye proyectos, evidencias, monedas ni paradas de emergencia.**
 2. **Cuadro 2 (Pegar respuesta):** acepta el JSON devuelto por la IA (incluso rodeado de texto explicativo o bloques ```` ```json ````). Permite **👁 Revisar antes** para inspeccionar el resumen de cambios o **⚡ Aplicar cambios** directamente.
 
 El plan solo puede crear, editar o quitar **tareas puntuales (`oneoff`), hábitos (`habits`), rutinas (`routines`, con `dayTasks` opcionales por día) y alarmas estrictas (`strictAlarm`)**. El modo `replace_day` nunca elimina tareas ya completadas. Proyectos, evidencias, monedas, historial (`log`) y paradas de emergencia quedan completamente fuera del alcance de la IA. Los respaldos antiguos con `follow` siguen siendo válidos al importarse.
@@ -139,7 +139,7 @@ El plan solo puede crear, editar o quitar **tareas puntuales (`oneoff`), hábito
 Cuando una tarea, hábito o rutina tiene `strictAlarm: true` (o se activa la casilla de alarma estricta en su recordatorio):
 
 - **Web:** al llegar la hora, la Fase 1 no la auto-inicia en silencio; aparece un banner superior inamovible (`#strictAlarmBanner`) con aviso sonoro continuo (independiente del silencio del tren) y únicamente el botón **▶ Ejecutar tarea ahora**. Solo se detiene al iniciar o completar la tarea desde Bitácora.
-- **Android (`Bitácora · Alarmas 2.3`):** el panel muestra un botón para activar en un solo toque (`op=batch`) todas las alarmas estrictas de las próximas 24 horas. En Android (`strict=1`), la alarma **no tiene botón «Detener»**, no se apaga a los 60 segundos, renueva su *wake lock* y solo se cancela cuando Bitácora envía la confirmación de ejecución (`cancel=`).
+- **Android (`Bitácora · Alarmas 2.3`):** el botón **⬇ Descargar APK v2.3.0** aparece visible directamente en **Hoy** (debajo del panel de sesión/IA). Además, el panel de IA ofrece activar en un solo toque (`op=batch`) todas las alarmas estrictas de las próximas 24 horas. En Android (`strict=1`), la alarma **no tiene botón «Detener»**, no se apaga a los 60 segundos, renueva su *wake lock* y solo se cancela cuando Bitácora envía la confirmación de ejecución (`cancel=`).
 
 ## Autorización estable de Google Drive
 

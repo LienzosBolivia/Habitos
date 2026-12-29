@@ -1788,6 +1788,8 @@
 .calendar-alarm-bar.is-connected{padding:6px 12px;font-size:11px;background:transparent;border-color:rgba(128,128,128,.22)}
 .calendar-alarm-bar span{flex:1;min-width:180px}.calendar-alarm-bar button{font-size:12px;padding:8px}
 .native-timer-panel{margin:10px auto;padding:14px;max-width:760px;border:1px solid var(--brass-600);border-radius:10px;background:var(--ink-850);font-size:12px}.native-timer-panel[hidden]{display:none}.native-timer-panel p{margin:8px 0;line-height:1.5}.native-timer-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}.native-timer-row span{flex:1;min-width:160px}.native-timer-row a{font-size:12px;text-decoration:none;padding:8px}.native-timer-row button{font-size:12px}
+.alarm-block-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;font-size:13px;font-weight:600;color:var(--text-light)}
+.alarm-apk-btn{font-size:12px;padding:7px 11px;text-decoration:none;white-space:nowrap}
 .alarm-settings summary{cursor:pointer;color:var(--text-muted);font-size:12px}.alarm-controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.alarm-controls .btn-secondary{font-size:12px;padding:8px;text-decoration:none}
 </style>
 </head>
@@ -6931,47 +6933,120 @@ function defaultState(){
   function buildAiControlPrompt(){
     var today = todayStr(), dow = strToDate(today).getDay(), now = new Date(nowMs());
     var hhmm = pad(now.getHours()) + ":" + pad(now.getMinutes());
-    var horizon = addDays(today, 7);
-    var habitsSnap = (state.habits || []).filter(function(h){ return !h.archivedAt; }).slice(0, 25).map(function(h){
+    var fromDate = addDays(today, -15);
+    var slotHorizonDays = 15;
+
+    function countDoneInWindow(itemId){
+      var count = 0;
+      for (var d = fromDate; d <= today; d = addDays(d, 1)){
+        if (getStatus(d, itemId) === "done") count++;
+      }
+      return count;
+    }
+
+    var habitsList = (state.habits || []).filter(function(h){ return !h.archivedAt; }).slice(0, 60);
+    var habitsSnap = habitsList.map(function(h){
       var o = { id: h.id, text: h.text };
       if (h.time) o.time = h.time;
       if (h.strictAlarm) o.strictAlarm = true;
       if (h.dayTasks) o.dayTasks = h.dayTasks;
       if (h.isPaused) o.paused = true;
+      o.doneLast15d = countDoneInWindow(h.id);
       return o;
     });
-    var routinesSnap = (state.routines || []).slice(0, 25).map(function(r){
+
+    var routinesList = (state.routines || []).slice(0, 60);
+    var routinesSnap = routinesList.map(function(r){
       var o = { id: r.id, text: r.text, days: r.days };
       if (r.time) o.time = r.time;
       if (r.strictAlarm) o.strictAlarm = true;
       if (r.dayTasks) o.dayTasks = r.dayTasks;
       if (r.isPaused) o.paused = true;
+      o.doneLast15d = countDoneInWindow(r.id);
       return o;
     });
-    var tasksSnap = (state.oneoff || []).filter(function(t){
-      return !t.purchased && !t.isEmergencyTask && t.date >= today && t.date <= horizon && getStatus(t.date, t.id) !== "done";
-    }).slice(0, 60).map(function(t){
-      var o = { id: t.id, text: t.text, date: t.date };
+
+    var eligibleTasks = (state.oneoff || []).filter(function(t){
+      return !t.purchased && !t.isEmergencyTask && t.date && t.date >= fromDate;
+    }).sort(function(a, b){
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      var ta = getReminder(a.date, a.id) || "99:99";
+      var tb = getReminder(b.date, b.id) || "99:99";
+      if (ta !== tb) return ta < tb ? -1 : 1;
+      return String(a.text || "").localeCompare(String(b.text || ""));
+    }).slice(0, 300);
+
+    var tasksSnap = eligibleTasks.map(function(t){
+      var status = getStatus(t.date, t.id) === "done" ? "done" : "pending";
+      var o = { id: t.id, text: t.text, date: t.date, status: status };
       var rm = getReminder(t.date, t.id);
       if (rm) o.time = rm;
       if (hasStrictAlarm(t.date, t.id)) o.strictAlarm = true;
       var tl = state.timeLog && state.timeLog[t.date];
       var lim = tl && tl.taskLimits && tl.taskLimits[t.id];
       if (lim) o.durationMin = Math.round(lim / 60);
-      if (t.subtasks && t.subtasks.length) o.subtasks = t.subtasks.map(function(s){ return s.text; });
+      var workedSec = tl && tl.tasks && tl.tasks[t.id];
+      if (workedSec >= 60) o.workedMin = Math.round(workedSec / 60);
+      if (t.subtasks && t.subtasks.length){
+        o.subtasks = t.subtasks.map(function(s){ return (s.done ? "[✓] " : "") + s.text; });
+      }
       return o;
     });
+
+    var occupiedTimeSlots = {};
+    for (var i = 0; i < slotHorizonDays; i++){
+      var ds = addDays(today, i);
+      var dayNum = strToDate(ds).getDay();
+      var slots = [];
+      habitsList.forEach(function(h){
+        if (h.isPaused || !h.time) return;
+        slots.push({ time: h.time, line: h.time + " " + itemTextForDay(h, ds) + " (hábito" + (h.strictAlarm ? ", estricta" : "") + ")" });
+      });
+      routinesList.forEach(function(r){
+        if (r.isPaused || !r.time || !Array.isArray(r.days) || r.days.indexOf(dayNum) < 0) return;
+        slots.push({ time: r.time, line: r.time + " " + itemTextForDay(r, ds) + " (rutina" + (r.strictAlarm ? ", estricta" : "") + ")" });
+      });
+      eligibleTasks.forEach(function(t){
+        if (t.date !== ds || getStatus(ds, t.id) === "done") return;
+        var rm = getReminder(ds, t.id);
+        if (!rm) return;
+        var tags = [];
+        var tl = state.timeLog && state.timeLog[ds];
+        var lim = tl && tl.taskLimits && tl.taskLimits[t.id];
+        if (lim) tags.push(Math.round(lim / 60) + "m");
+        if (hasStrictAlarm(ds, t.id)) tags.push("estricta");
+        slots.push({ time: rm, line: rm + " " + t.text + (tags.length ? " (" + tags.join(", ") + ")" : "") });
+      });
+      if (slots.length){
+        slots.sort(function(a, b){ return a.time < b.time ? -1 : (a.time > b.time ? 1 : 0); });
+        occupiedTimeSlots[ds] = slots.map(function(s){ return s.line; });
+      }
+    }
+
+    var frequentTasks = (Array.isArray(state.savedTasks) ? state.savedTasks : [])
+      .map(function(item){ return typeof item === "string" ? item : (item && typeof item.text === "string" ? item.text : ""); })
+      .filter(Boolean)
+      .slice(0, 40);
+
     var snapshot = {
       today: today,
       weekday: DAY_FULL[dow],
       currentTime: hhmm,
+      contextWindow: { from: fromDate, to: "all_future_tasks" },
+      occupiedTimeSlotsNext15Days: occupiedTimeSlots,
       habits: habitsSnap,
       routines: routinesSnap,
-      pendingTasksNext7Days: tasksSnap
+      tasksFromLast15DaysAndFuture: tasksSnap,
+      frequentTasks: frequentTasks
     };
     return [
       "Eres mi planificador para la app Bitácora.",
       "Hoy es " + DAY_FULL[dow] + " " + today + " (hora local " + hhmm + ").",
+      "",
+      "USO DEL CONTEXTO (REVISA ANTES DE AGENDAR):",
+      "- Abajo en ESTADO ACTUAL tienes los últimos 15 días de contexto + TODAS las tareas futuras, tus hábitos y rutinas (con constancia doneLast15d), tareas frecuentes y occupiedTimeSlotsNext15Days.",
+      "- NO pongas tareas en una hora ya ocupada: revisa occupiedTimeSlotsNext15Days, habits, routines y tasksFromLast15DaysAndFuture antes de elegir cualquier \"time\", salvo que te pida mover o reemplazar algo.",
+      "- Las tareas con \"status\": \"done\" son historial de solo lectura para contexto (nunca las borres ni reprogrames).",
       "",
       "ALCANCE ESTRICTO (MUY IMPORTANTE):",
       "- SOLO puedes crear, modificar o eliminar: tareas puntuales (tasks), hábitos (habits) y rutinas semanales (routines).",
@@ -7339,7 +7414,7 @@ function defaultState(){
       '</summary>' +
       '<p class="archive-help" style="margin:8px 0 10px;">Copia el prompt en cualquier modelo de texto (ChatGPT, Claude, Gemini, etc.) y pega su respuesta JSON abajo. Solo modifica <b>tareas, hábitos y rutinas</b>; nunca toca evidencias ni proyectos.</p>' +
       '<div class="ai-control-section">' +
-        '<label for="aiControlPromptBox">1. Prompt para copiar (incluye tu estado actual)</label>' +
+        '<label for="aiControlPromptBox">1. Prompt para copiar (formato + agenda: últimos 15 días y todas las futuras)</label>' +
         '<textarea id="aiControlPromptBox" class="ai-control-textarea" readonly rows="5">' + escapeHtml(promptVal) + '</textarea>' +
         '<div class="ai-control-actions">' +
           '<button type="button" class="primary" data-action="ai-copy-prompt">📋 Copiar prompt</button>' +
@@ -7385,13 +7460,18 @@ function defaultState(){
     }
     return (
       '<section class="block"><div class="block-title">Tu sesión de enfoque</div>' + renderMasterSwitch() + renderStudyPanel() + renderAiControlPanel() + renderRouletteButton(today) + '</section>' +
-      '<details class="block alarm-settings"><summary>🔔 Alarmas y app Android</summary><div class="alarm-controls">' +
-        '<a class="btn-secondary" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.3.0/bitacora-alarmas-2.3.0.apk" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar app Android (v2.3.0)</a>' +
-        '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
-        '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
-        '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
-        (!isNativeAndroid()?'<button type="button" class="btn-secondary" data-action="native-device-android">Usar alarmas de Android</button>':'') +
-      '</div><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p></details>' +
+      '<section class="block alarm-block">' +
+        '<div class="alarm-block-head">' +
+          '<span>📱 App Android de alarmas estrictas</span>' +
+          '<a class="btn-secondary alarm-apk-btn" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.3.0/bitacora-alarmas-2.3.0.apk" download="bitacora-alarmas-2.3.0.apk">⬇ Descargar APK v2.3.0</a>' +
+        '</div>' +
+        '<details class="alarm-settings"><summary>🔔 Opciones de alarmas y Calendar</summary><div class="alarm-controls">' +
+          '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +
+          '<button type="button" class="btn-secondary" data-action="native-add">Añadir temporizador</button>' +
+          '<button type="button" class="btn-secondary" data-action="verify-calendar">Verificar Calendar</button>' +
+          (!isNativeAndroid()?'<button type="button" class="btn-secondary" data-action="native-device-android">Usar alarmas de Android</button>':'') +
+        '</div><p id="calendarVerifyResult" style="font-size:12px;color:var(--text-muted)"></p></details>' +
+      '</section>' +
       '<section class="block">' +
         '<div class="progress-hero">' +
           '<div class="ph-row">' +

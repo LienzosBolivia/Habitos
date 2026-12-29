@@ -1455,17 +1455,22 @@ test('routines and habits resolve per-day custom tasks, preserve ids/history on 
   assert.equal(a.getTasksForDate('2026-12-28').find(t=>t.id===rid).text,'Gym');
 }));
 
-test('AI Control prompt includes habits, routines and pending tasks while excluding projects and evidence',()=>fixture(async({a})=>{
+test('AI Control prompt includes habits, routines, 15-day history, all future tasks, occupied slots and frequent tasks while excluding projects and evidence',()=>fixture(async({a})=>{
   const ds=a.todayStr();
   await a.seed({
     coins:{balance:42},
+    savedTasks:[{text:'Repasar inglés',uses:3,lastUsedAt:a.nowMs()}],
     habits:[{id:'h1',text:'Leer 20 min',createdAt:ds,time:'21:00',strictAlarm:true,dayTasks:{1:'Ficción'}}],
     routines:[{id:'r1',text:'Gimnasio',days:[1,3,5],time:'07:00',dayTasks:{1:'Pecho',3:'Espalda'}}],
     oneoff:[
       {id:'t1',text:'Estudiar cálculo',date:ds,subtasks:[{id:'s1',text:'Derivadas',done:false}]},
-      {id:'tdone',text:'Ya terminada',date:ds}
+      {id:'tdone',text:'Ya terminada',date:ds},
+      {id:'t_recent',text:'Tarea hace 10 días',date:a.addDays(ds,-10)},
+      {id:'t_old',text:'Tarea muy antigua',date:a.addDays(ds,-25)},
+      {id:'t_future',text:'Examen lejano',date:a.addDays(ds,25)}
     ],
-    log:{[ds]:{tdone:true}},
+    reminders:{[ds+'|t1']:'15:00'},
+    log:{[ds]:{tdone:true,h1:true}},
     projects:[{id:'p1',name:'PROYECTO_SECRETO_NO_EXPONER',tasks:[{id:'pt1',text:'Tarea privada',done:false}]}]
   });
   await a.dbSet(ds+'_t1',JSON.stringify({note:'EVIDENCIA_PRIVADA_NO_EXPONER'}));
@@ -1473,14 +1478,23 @@ test('AI Control prompt includes habits, routines and pending tasks while exclud
 
   const prompt=a.buildAiControlPrompt();
   assert.match(prompt,/Leer 20 min/);
+  assert.match(prompt,/doneLast15d": 1/);
   assert.match(prompt,/Gimnasio/);
   assert.match(prompt,/Pecho/);
   assert.match(prompt,/Estudiar cálculo/);
   assert.match(prompt,/strictAlarm/);
+  assert.match(prompt,/occupiedTimeSlotsNext15Days/);
+  assert.match(prompt,/15:00 Estudiar cálculo/);
+  assert.match(prompt,/tasksFromLast15DaysAndFuture/);
+  assert.match(prompt,/Ya terminada/);
+  assert.match(prompt,/"status": "done"/);
+  assert.match(prompt,/Tarea hace 10 días/);
+  assert.match(prompt,/Examen lejano/);
+  assert.match(prompt,/Repasar inglés/);
+  assert.doesNotMatch(prompt,/Tarea muy antigua/);
   assert.doesNotMatch(prompt,/PROYECTO_SECRETO_NO_EXPONER/);
   assert.doesNotMatch(prompt,/Tarea privada/);
   assert.doesNotMatch(prompt,/EVIDENCIA_PRIVADA_NO_EXPONER/);
-  assert.doesNotMatch(prompt,/Ya terminada/);
 }));
 
 test('AI Control parser extracts JSON from prose fences and rejects invalid or empty plans',()=>fixture(async({a})=>{

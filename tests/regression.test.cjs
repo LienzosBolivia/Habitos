@@ -825,16 +825,20 @@ test('Control por IA replaces Seguimiento, applies pasted JSON safely, triggers 
     await appTest.dbSet(ds+'_ev_keep',JSON.stringify({note:'EVIDENCIA_INTACTA'}));
   });
 
-  // Seguimiento UI is completely gone and Control por IA panel is present in Hoy.
+  // Seguimiento UI is completely gone, Control por IA panel and direct APK download button are visible in Hoy.
   assert.equal(await page.locator('#followPlanModal').count(),0);
   assert.equal(await page.locator('.follow-picker').count(),0);
   assert.equal(await page.locator('#aiControlPanel').count(),1);
+  assert.equal(await page.locator('.alarm-settings').evaluate(el=>el.open),false);
+  assert.equal(await page.locator('a.alarm-apk-btn[href*="bitacora-alarmas-2.3.0.apk"]').isVisible(),true);
 
-  // Open Control por IA and check prompt box excludes project data.
+  // Open Control por IA and check prompt box includes agenda context while excluding project data.
   await page.locator('#aiControlPanel > summary').click();
   const promptText=await page.locator('#aiControlPromptBox').inputValue();
   assert.match(promptText,/bitacora_ai_plan_v1/);
   assert.match(promptText,/strictAlarm/);
+  assert.match(promptText,/occupiedTimeSlotsNext15Days/);
+  assert.match(promptText,/tasksFromLast15DaysAndFuture/);
   assert.doesNotMatch(promptText,/PROYECTO_PRIVADO_UI/);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
 
