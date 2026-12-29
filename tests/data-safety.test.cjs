@@ -1762,6 +1762,98 @@ test('AI Control manages subtasks inside tasks, habits and routines while preser
   assert.doesNotThrow(()=>a.validateBackup(backup));
 }));
 
+test('weekly routines and habits support per-day subtasks across getTasksForDate, add-subtask, rewards, Control por IA and backups',()=>fixture(async({a,w})=>{
+  const todayDs=a.todayStr();
+  const todayDow=new Date(todayDs+'T12:00:00').getDay();
+  const daysToMon=(1-todayDow+7)%7;
+  const monDs=a.addDays(todayDs,daysToMon); // próximo lunes >= hoy (1)
+  const tueDs=a.addDays(monDs,1);           // martes (2)
+  const friDs=a.addDays(monDs,4);           // viernes (5)
+  const activeDays=Array.from(new Set([todayDow,1,2,5]));
+  await a.seed({
+    coins:{balance:0},
+    habits:[{id:'h_day',text:'Estudio',createdAt:todayDs,dayTasks:{1:'Álgebra',2:'Física'}}]
+  });
+
+  // 1) addRoutine with general + per-day subtasks.
+  const rid=a.addRoutine('Gym',activeDays,'07:00',{1:'Pecho',2:'Pierna',[todayDow]:'Hoy especial'},{
+    general:['Calentar'],
+    byDay:{1:['Press banca','Aperturas'],2:['Sentadillas']}
+  });
+  assert.ok(rid);
+  const monTask=a.getTasksForDate(monDs).find(t=>t.id===rid);
+  const tueTask=a.getTasksForDate(tueDs).find(t=>t.id===rid);
+  const friTask=a.getTasksForDate(friDs).find(t=>t.id===rid);
+  assert.deepEqual(plain(monTask.subtasks.map(s=>s.text)),['Calentar','Press banca','Aperturas']);
+  assert.deepEqual(plain(tueTask.subtasks.map(s=>s.text)),['Calentar','Sentadillas']);
+  assert.deepEqual(plain(friTask.subtasks.map(s=>s.text)),['Calentar']);
+
+  const pressId=monTask.subtasks.find(s=>s.text==='Press banca').id;
+  const aperId=monTask.subtasks.find(s=>s.text==='Aperturas').id;
+  const sentId=tueTask.subtasks.find(s=>s.text==='Sentadillas').id;
+
+  // 2) updateRoutine preserves unchanged subtask IDs, archives removed subtask and removed weekday subtasks.
+  const keepDays=Array.from(new Set([todayDow,1,5]));
+  assert.equal(a.updateRoutine(rid,'Gym',keepDays,'07:00',{1:'Pecho',[todayDow]:'Hoy especial'},{
+    general:['Calentar'],
+    byDay:{1:['Press banca','Fondos']}
+  }),true);
+  const rObj=a.state.routines.find(r=>r.id===rid);
+  assert.equal(rObj.subtasks.find(s=>s.text==='Press banca').id,pressId,'unchanged subtask id preserved');
+  assert.equal(rObj.subtasks.find(s=>s.id===aperId).archivedAt,todayDs,'removed subtask archived');
+  assert.equal(rObj.subtasks.find(s=>s.id===sentId).archivedAt,todayDs,'removed weekday subtask archived');
+  assert.deepEqual(plain(a.getTasksForDate(monDs).find(t=>t.id===rid).subtasks.map(s=>s.text)),['Calentar','Press banca','Fondos']);
+
+  // 3) Adding a subtask from Hoy on a weekday with dayTasks scopes it to that weekday automatically.
+  w.prompt=()=>'Estirar pectoral';
+  a.render();
+  const addBtn=w.document.querySelector('[data-action="add-subtask"][data-id="'+rid+'"][data-date="'+todayDs+'"]');
+  assert.ok(addBtn);
+  addBtn.click();
+  const addedSub=rObj.subtasks.find(s=>s.text==='Estirar pectoral');
+  assert.ok(addedSub);
+  assert.equal(addedSub.day,todayDow,'new subtask added from Hoy must stay scoped to todayDow');
+  assert.ok(a.getTasksForDate(todayDs).find(t=>t.id===rid).subtasks.some(s=>s.text==='Estirar pectoral'));
+  if (todayDow!==5){
+    assert.equal(a.getTasksForDate(friDs).find(t=>t.id===rid).subtasks.some(s=>s.text==='Estirar pectoral'),false);
+  }
+
+  // 4) creditCompletionCoins on todayDs rewards today's weekday subtask and ignores other weekdays' subtasks.
+  await a.dbSet(todayDs+'_'+rid,JSON.stringify({note:'Sesión completa'}));
+  a.state.log[todayDs]={[addedSub.id]:true};
+  if (todayDow!==1) a.state.log[todayDs][pressId]=true;
+  const paid=await a.creditCompletionCoins(todayDs,rid);
+  assert.equal(paid,1);
+  assert.equal(a.state.coins.balance,1);
+
+  // 5) Control por IA supports both { text, day } and daySubtasks and exposes day in prompt.
+  a.applyAiControlPlan(JSON.stringify({
+    mode:'merge',
+    habits:[{id:'h_day',daySubtasks:{1:['Resolver 5 ecuaciones'],2:['Leer capítulo 3']}}],
+    routines:[{text:'Idiomas',days:[1,3],time:'19:00',dayTasks:{1:'Inglés',3:'Alemán'},subtasks:[{text:'Vocabulario',day:1}],daySubtasks:{3:['Conjugación']}}]
+  }));
+  const hMon=a.getTasksForDate(monDs).find(t=>t.id==='h_day');
+  const hTue=a.getTasksForDate(tueDs).find(t=>t.id==='h_day');
+  assert.deepEqual(plain(hMon.subtasks.map(s=>s.text)),['Resolver 5 ecuaciones']);
+  assert.deepEqual(plain(hTue.subtasks.map(s=>s.text)),['Leer capítulo 3']);
+
+  const langR=a.state.routines.find(r=>r.text==='Idiomas');
+  assert.equal(langR.subtasks.find(s=>s.text==='Vocabulario').day,1);
+  assert.equal(langR.subtasks.find(s=>s.text==='Conjugación').day,3);
+
+  const prompt=a.buildAiControlPrompt();
+  assert.match(prompt,/daySubtasks/);
+  assert.match(prompt,/"day": 1/);
+  assert.match(prompt,/"day": 3/);
+
+  // 6) validateBackup accepts valid day:0..6 and rejects invalid day:9.
+  const backup=await a.buildMasterBackupJSON();
+  assert.doesNotThrow(()=>a.validateBackup(backup));
+  const bad=plain(backup);
+  bad.state.routines.find(r=>r.text==='Idiomas').subtasks[0].day=9;
+  assert.throws(()=>a.validateBackup(bad),/Día de subtarea inválido/);
+}));
+
 
 
 

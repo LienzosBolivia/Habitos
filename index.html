@@ -835,18 +835,23 @@
   }
   .routine-day-inputs[hidden],.routine-day-row[hidden],.routine-day-hint[hidden]{display:none;}
   .routine-day-row{
-    display:flex; align-items:center; gap:8px; width:100%; min-width:0;
+    display:flex; align-items:flex-start; gap:8px; width:100%; min-width:0;
   }
   .routine-day-label{
-    width:76px; flex:none; font-family:var(--font-mono);
+    width:72px; flex:none; padding-top:8px; font-family:var(--font-mono);
     font-size:11.5px; color:var(--brass-300);
   }
+  .routine-day-fields{
+    flex:1; min-width:0; display:flex; flex-direction:column; gap:4px;
+  }
   .routine-day-row input[type="text"]{
-    flex:1; min-width:0; width:100%;
+    flex:1; min-width:0; width:100%; box-sizing:border-box;
     padding:7px 10px; font-size:13px;
     background:var(--ink-800-solid); border:1px solid var(--ink-700);
     color:var(--text-light); border-radius:var(--radius-sm);
   }
+  .routine-day-subs-input{font-size:12px !important; padding:6px 9px !important; opacity:0.92;}
+  .routine-general-subs{width:100%; max-width:100%; box-sizing:border-box;}
   .routine-day-hint{font-size:11.5px; color:var(--text-muted);}
   .schedule-edit-form{
     width:100%; max-width:100%; margin-top:10px; padding-top:10px;
@@ -3615,7 +3620,7 @@ function defaultState(){
       meta=completionTask(id);if(!meta||meta.item.purchased)return 0;
       var evidenceChanged=!meta.recurring&&meta.item.completionEvidenceDay!==evidenceDay;
       if(evidenceChanged)meta.item.completionEvidenceDay=evidenceDay;
-      var item=meta.item, subs=(item.subtasks||[]).filter(function(sub){return (!sub.createdAt||sub.createdAt<=ds)&&(!sub.archivedAt||ds<sub.archivedAt);});
+      var item=meta.item, subs=(item.subtasks||[]).filter(function(sub){return meta.recurring?subtaskAppliesToDate(sub,ds):((!sub.createdAt||sub.createdAt<=ds)&&(!sub.archivedAt||ds<sub.archivedAt));});
       c=coinState();if(!c.completionRewards)c.completionRewards={};
       var receipt=c.completionRewards[rewardKey], mode=receipt?receipt.mode:(subs.length?"subtasks":"task");
       var units=mode==="subtasks"?subs.filter(function(sub){
@@ -4648,6 +4653,18 @@ function defaultState(){
     renderActiveTab();
   }
 
+  function subtaskAppliesToDate(s, ds){
+    if (!s) return false;
+    var created = s.createdAt || "2020-01-01";
+    var archived = s.archivedAt || null;
+    if (ds < created) return false;
+    if (archived && ds >= archived) return false;
+    if (Number.isInteger(s.day) && s.day >= 0 && s.day <= 6){
+      if (strToDate(ds).getDay() !== s.day) return false;
+    }
+    return true;
+  }
+
   function getTasksForDate(ds){
     var tasks = [];
     var dayOfWeek = strToDate(ds).getDay();
@@ -4657,13 +4674,9 @@ function defaultState(){
       if (!habitVisibleOn(h, ds)) return;
       if (ds >= h.createdAt) {
         var habitSubs = h.subtasks ? h.subtasks.filter(function(s){
-            var created = s.createdAt || "2020-01-01";
-            var archived = s.archivedAt || null;
-            if (ds < created) return false;
-            if (archived && ds >= archived) return false;
-            return true;
+            return subtaskAppliesToDate(s, ds);
         }).map(function(s){
-            return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]) };
+            return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]), day: s.day };
         }) : [];
                         /* Aquí le inyectamos la "routineTime" para que el hábito muestre la hora visualmente */
         tasks.push({ id:h.id, text:itemTextForDay(h, dayOfWeek), type:"habit", routineTime: h.time || null, subtasks: habitSubs });
@@ -4678,13 +4691,9 @@ function defaultState(){
       if (r.isPaused && ds >= todayStr()) return; /* rutinas por día de semana: siempre se muestran en días pasados */
       if (r.days && r.days.indexOf(dayOfWeek) !== -1){
         var routineSubs = r.subtasks ? r.subtasks.filter(function(s){
-            var created = s.createdAt || "2020-01-01";
-            var archived = s.archivedAt || null;
-            if (ds < created) return false;
-            if (archived && ds >= archived) return false;
-            return true;
+            return subtaskAppliesToDate(s, ds);
         }).map(function(s){
-            return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]) };
+            return { id: s.id, text: s.text, done: !!(state.log[ds] && state.log[ds][s.id]), day: s.day };
         }) : [];
         tasks.push({ id:r.id, text:itemTextForDay(r, dayOfWeek), type:"routine", routineTime: r.time || null, subtasks: routineSubs });
       }
@@ -4990,7 +4999,94 @@ function defaultState(){
     return base + " · " + dt;
   }
 
-  function addRoutine(text, days, time, dayTasks){
+  function parseSubtaskTextList(rawStr){
+    if (typeof rawStr !== "string") return [];
+    var seen = {}, out = [];
+    rawStr.split(/[,;\n]+/).forEach(function(part){
+      var txt = part.trim().slice(0, 120);
+      if (!txt) return;
+      var k = txt.toLowerCase();
+      if (seen[k]) return;
+      seen[k] = true;
+      out.push(txt);
+    });
+    return out.slice(0, 30);
+  }
+
+  function activeRecurringSubtasks(item, dayFilter){
+    if (!item || !Array.isArray(item.subtasks)) return [];
+    var today = todayStr();
+    return item.subtasks.filter(function(s){
+      if (!s) return false;
+      if (s.archivedAt && today >= s.archivedAt) return false;
+      var hasDay = Number.isInteger(s.day) && s.day >= 0 && s.day <= 6;
+      if (dayFilter === null || dayFilter === undefined) return !hasDay;
+      return hasDay && s.day === dayFilter;
+    });
+  }
+
+  function hasDaySubtasks(item){
+    if (!item || !Array.isArray(item.subtasks)) return false;
+    var today = todayStr();
+    return item.subtasks.some(function(s){
+      return s && (!s.archivedAt || today < s.archivedAt) && Number.isInteger(s.day) && s.day >= 0 && s.day <= 6;
+    });
+  }
+
+  function reconcileRecurringSubtasks(item, subtasksSpec, allowedDays){
+    if (!item || !isRecord(subtasksSpec)) return;
+    if (!Array.isArray(item.subtasks)) item.subtasks = [];
+    var today = todayStr();
+    var runningSub = state.tracking && state.tracking.status === "task" ? state.tracking.subtaskId : null;
+    var generalList = Array.isArray(subtasksSpec.general) ? subtasksSpec.general : [];
+    var byDay = isRecord(subtasksSpec.byDay) ? subtasksSpec.byDay : {};
+
+    var desired = [];
+    generalList.forEach(function(txt){
+      var clean = typeof txt === "string" ? txt.trim().slice(0, 120) : "";
+      if (clean) desired.push({ text: clean, day: null });
+    });
+    Object.keys(byDay).forEach(function(k){
+      if (!/^[0-6]$/.test(k)) return;
+      var d = parseInt(k, 10);
+      if (Array.isArray(allowedDays) && allowedDays.indexOf(d) === -1) return;
+      var list = Array.isArray(byDay[k]) ? byDay[k] : [];
+      list.forEach(function(txt){
+        var clean = typeof txt === "string" ? txt.trim().slice(0, 120) : "";
+        if (clean) desired.push({ text: clean, day: d });
+      });
+    });
+
+    var keptIds = {};
+    desired.forEach(function(entry){
+      var match = item.subtasks.find(function(s){
+        if (!s || keptIds[s.id]) return false;
+        if (s.archivedAt && today >= s.archivedAt) return false;
+        var sDay = (Number.isInteger(s.day) && s.day >= 0 && s.day <= 6) ? s.day : null;
+        return sDay === entry.day && String(s.text || "").trim().toLowerCase() === entry.text.toLowerCase();
+      });
+      if (match){
+        match.text = entry.text;
+        delete match.archivedAt;
+        keptIds[match.id] = true;
+      } else {
+        var obj = { id: uid(), text: entry.text, done: false, createdAt: today };
+        if (entry.day !== null) obj.day = entry.day;
+        item.subtasks.push(obj);
+        keptIds[obj.id] = true;
+      }
+    });
+
+    item.subtasks.forEach(function(s){
+      if (!s || keptIds[s.id]) return;
+      if (!s.archivedAt || today < s.archivedAt){
+        s.archivedAt = today;
+        if (runningSub === s.id) pauseTask();
+      }
+    });
+  }
+
+  function addRoutine(text, days, time, dayTasks, subtasksSpec){
     text = (text || "").trim();
     days = Array.isArray(days) ? days.filter(function(d, idx, arr){
       return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === idx;
@@ -5002,6 +5098,7 @@ function defaultState(){
     var r = { id: uid(), text: text, days: days, time: time || "", createdAt: todayStr() };
     var cleaned = sanitizeDayTasks(dayTasks, days);
     if (cleaned) r.dayTasks = cleaned;
+    if (subtasksSpec) reconcileRecurringSubtasks(r, subtasksSpec, days);
     state.routines.push(r);
     persist();
     queueCalendarSync();
@@ -5010,7 +5107,7 @@ function defaultState(){
     return r.id;
   }
 
-  function updateRoutine(id, text, days, time, dayTasks){
+  function updateRoutine(id, text, days, time, dayTasks, subtasksSpec){
     var r = state.routines.find(function(x){ return x.id === id; });
     if (!r) return false;
     text = (text || "").trim();
@@ -5026,6 +5123,18 @@ function defaultState(){
     r.time = time || "";
     var cleaned = sanitizeDayTasks(dayTasks, days);
     if (cleaned) r.dayTasks = cleaned; else delete r.dayTasks;
+    if (subtasksSpec !== undefined){
+      reconcileRecurringSubtasks(r, subtasksSpec, days);
+    } else if (Array.isArray(r.subtasks)){
+      var today = todayStr();
+      var runningSub = state.tracking && state.tracking.status === "task" ? state.tracking.subtaskId : null;
+      r.subtasks.forEach(function(s){
+        if (s && (!s.archivedAt || today < s.archivedAt) && Number.isInteger(s.day) && days.indexOf(s.day) === -1){
+          s.archivedAt = today;
+          if (runningSub === s.id) pauseTask();
+        }
+      });
+    }
     editingScheduleKey = null;
     persist();
     queueCalendarSync();
@@ -5034,7 +5143,7 @@ function defaultState(){
     return true;
   }
 
-  function updateHabit(id, text, time, dayTasks){
+  function updateHabit(id, text, time, dayTasks, subtasksSpec){
     var h = state.habits.find(function(x){ return x.id === id; });
     if (!h) return false;
     text = (text || "").trim();
@@ -5046,6 +5155,7 @@ function defaultState(){
     if (time) h.time = time; else delete h.time;
     var cleaned = sanitizeDayTasks(dayTasks);
     if (cleaned) h.dayTasks = cleaned; else delete h.dayTasks;
+    if (subtasksSpec !== undefined) reconcileRecurringSubtasks(h, subtasksSpec, null);
     editingScheduleKey = null;
     persist();
     queueCalendarSync();
@@ -6948,7 +7058,9 @@ function defaultState(){
       var subs = (item.subtasks || []).filter(function(s){
         return !s.archivedAt || today < s.archivedAt;
       }).map(function(s){
-        return { id: s.id, text: s.text };
+        var so = { id: s.id, text: s.text };
+        if (Number.isInteger(s.day) && s.day >= 0 && s.day <= 6) so.day = s.day;
+        return so;
       });
       return subs;
     }
@@ -7073,7 +7185,8 @@ function defaultState(){
       "- Si quiero una alarma que NO deje de sonar hasta ejecutar la tarea desde Bitácora, pon \"strictAlarm\": true y una \"time\" en formato \"HH:MM\" (24 h).",
       "- Para rutinas/hábitos con distinta tarea por día usa \"dayTasks\" con claves \"0\"=Dom, \"1\"=Lun, \"2\"=Mar, \"3\"=Mié, \"4\"=Jue, \"5\"=Vie, \"6\"=Sáb.",
       "- SUBTAREAS (en tasks, habits y routines):",
-      "  * \"subtasks\": lista de subtareas (texto o { \"id\"?, \"text\", \"durationMin\"? }). En tareas puntuales nunca borra subtareas ya completadas; en hábitos/rutinas las que quites se archivan sin perder historial. \"durationMin\" (1-1440) aplica a subtareas de tareas puntuales.",
+      "  * \"subtasks\": lista de subtareas (texto o { \"id\"?, \"text\", \"durationMin\"?, \"day\"? }). En tareas puntuales nunca borra subtareas ya completadas; en hábitos/rutinas las que quites se archivan sin perder historial. \"durationMin\" (1-1440) aplica a tareas puntuales. \"day\" (0=Dom..6=Sáb) asigna la subtarea a un día específico en hábitos/rutinas.",
+      "  * \"daySubtasks\": (en habits y routines) atajo para subtareas por día, p. ej. { \"1\": [\"Press banca\", \"Aperturas\"], \"2\": [\"Sentadillas\"] }.",
       "  * \"addSubtasks\": añade subtareas a un elemento existente (indicando su \"id\") sin reemplazar las actuales ni tener que repetir text/date/days.",
       "  * \"removeSubtaskIds\": lista de \"id\" de subtareas pendientes a quitar/archivar.",
       "- En \"mode\": usa \"merge\" para añadir/actualizar/eliminar lo que indiques, o \"replace_day\" para reemplazar solo las tareas pendientes de \"date\" (nunca borra tareas ya completadas).",
@@ -7093,7 +7206,7 @@ function defaultState(){
       '    { "text": "Lectura diaria", "time": "21:00", "strictAlarm": true, "dayTasks": { "1": "Ficción", "3": "Historia" }, "subtasks": ["Preparar libro", "Leer 20 min"] }',
       "  ],",
       '  "routines": [',
-      '    { "text": "Gimnasio", "days": [1, 2, 3, 5], "time": "07:00", "strictAlarm": true, "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" }, "subtasks": ["Calentamiento", "Series principales"] }',
+      '    { "text": "Gimnasio", "days": [1, 2, 3, 5], "time": "07:00", "strictAlarm": true, "dayTasks": { "1": "Pecho", "2": "Pierna", "3": "Espalda" }, "subtasks": ["Calentamiento"], "daySubtasks": { "1": ["Press banca", "Aperturas"], "2": ["Sentadillas"] } }',
       "  ]",
       "}",
       "```",
@@ -7135,14 +7248,14 @@ function defaultState(){
       throw new Error("El plan excede el máximo permitido por seguridad.");
 
     var cleanId = function(v){ return typeof v === "string" && /^[a-zA-Z0-9_-]{1,120}$/.test(v) ? v : null; };
-    function parseSubtaskList(raw, ownerLabel, allowDuration){
+    function parseSubtaskList(raw, ownerLabel, allowDuration, allowDay){
       if (raw === undefined) return undefined;
       if (!Array.isArray(raw)) throw new Error("Las subtareas en «" + ownerLabel + "» deben ser una lista.");
       var out = [];
       raw.forEach(function(s){
         if (typeof s === "string"){
           var txt = s.trim().slice(0, 120);
-          if (txt) out.push({ id: null, text: txt, durationMin: null });
+          if (txt) out.push({ id: null, text: txt, durationMin: null, day: null });
           return;
         }
         if (isRecord(s)){
@@ -7154,10 +7267,31 @@ function defaultState(){
             if (!Number.isFinite(sdn) || sdn < 1 || sdn > 1440) throw new Error("Duración inválida en subtarea «" + txtObj + "».");
             sDur = Math.round(sdn);
           }
-          out.push({ id: cleanId(s.id), text: txtObj, durationMin: sDur });
+          var sDay = null;
+          if (allowDay && s.day !== undefined && s.day !== null && s.day !== ""){
+            var sd = Number(s.day);
+            if (!Number.isInteger(sd) || sd < 0 || sd > 6) throw new Error("Día inválido en subtarea «" + txtObj + "» (usa 0..6).");
+            sDay = sd;
+          }
+          out.push({ id: cleanId(s.id), text: txtObj, durationMin: sDur, day: sDay });
         }
       });
       return out.slice(0, 30);
+    }
+    function parseDaySubtasks(raw, ownerLabel, allowedDays){
+      if (raw === undefined) return [];
+      if (!isRecord(raw)) throw new Error("daySubtasks en «" + ownerLabel + "» debe ser un objeto por día (\"0\"..\"6\").");
+      var out = [];
+      Object.keys(raw).forEach(function(k){
+        if (!/^[0-6]$/.test(k)) return;
+        var d = parseInt(k, 10);
+        if (Array.isArray(allowedDays) && allowedDays.indexOf(d) === -1) return;
+        var list = parseSubtaskList(raw[k], ownerLabel + " (" + DAY_FULL[d] + ")", false, false) || [];
+        list.forEach(function(entry){
+          out.push({ id: entry.id, text: entry.text, durationMin: null, day: d });
+        });
+      });
+      return out.slice(0, 60);
     }
     function parseSubtaskIdList(raw, ownerLabel){
       if (raw === undefined) return undefined;
@@ -7186,8 +7320,8 @@ function defaultState(){
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 140) : "";
       var labelForErr = text || id || ("#" + (idx + 1));
-      var subtasks = parseSubtaskList(item.subtasks, labelForErr, true);
-      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, true);
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, true, false);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, true, false);
       var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
       var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
       if (!text && !(id && hasSubOps)) throw new Error("La tarea #" + (idx + 1) + " no tiene texto.");
@@ -7219,8 +7353,13 @@ function defaultState(){
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 120) : "";
       var labelForErr = text || id || ("#" + (idx + 1));
-      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false);
-      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false);
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false, true);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false, true);
+      var daySubs = parseDaySubtasks(item.daySubtasks, labelForErr, null);
+      if (daySubs.length){
+        if (subtasks !== undefined) subtasks = subtasks.concat(daySubs);
+        else addSubtasks = (addSubtasks || []).concat(daySubs);
+      }
       var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
       var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
       if (!text && !(id && hasSubOps)) throw new Error("El hábito #" + (idx + 1) + " no tiene texto.");
@@ -7247,17 +7386,23 @@ function defaultState(){
       }
       var text = typeof item.text === "string" ? item.text.trim().slice(0, 100) : "";
       var labelForErr = text || id || ("#" + (idx + 1));
-      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false);
-      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false);
-      var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
-      var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
-      if (!text && !(id && hasSubOps)) throw new Error("La rutina #" + (idx + 1) + " no tiene texto.");
       var days = null;
       if (item.days !== undefined){
         if (!Array.isArray(item.days) || !item.days.length) throw new Error("La rutina «" + labelForErr + "» debe indicar days (0..6).");
         days = item.days.map(Number).filter(function(d, i, arr){ return Number.isInteger(d) && d >= 0 && d <= 6 && arr.indexOf(d) === i; });
         if (!days.length) throw new Error("Días inválidos en rutina «" + labelForErr + "».");
-      } else if (!(id && hasSubOps)){
+      }
+      var subtasks = parseSubtaskList(item.subtasks, labelForErr, false, true);
+      var addSubtasks = parseSubtaskList(item.addSubtasks, labelForErr, false, true);
+      var daySubs = parseDaySubtasks(item.daySubtasks, labelForErr, days || undefined);
+      if (daySubs.length){
+        if (subtasks !== undefined) subtasks = subtasks.concat(daySubs);
+        else addSubtasks = (addSubtasks || []).concat(daySubs);
+      }
+      var removeSubtaskIds = parseSubtaskIdList(item.removeSubtaskIds, labelForErr);
+      var hasSubOps = subtasks !== undefined || !!(addSubtasks && addSubtasks.length) || !!(removeSubtaskIds && removeSubtaskIds.length);
+      if (!text && !(id && hasSubOps)) throw new Error("La rutina #" + (idx + 1) + " no tiene texto.");
+      if (days === null && !(id && hasSubOps)){
         throw new Error("La rutina «" + labelForErr + "» debe indicar days (0..6).");
       }
       var time = item.time === undefined || item.time === null || item.time === "" ? "" : String(item.time).trim();
@@ -7331,11 +7476,15 @@ function defaultState(){
             var prev = entry.id && byIdRec[entry.id] ? byIdRec[entry.id] : null;
             if (prev){
               prev.text = entry.text;
+              if (Number.isInteger(entry.day) && entry.day >= 0 && entry.day <= 6) prev.day = entry.day;
+              else delete prev.day;
               delete prev.archivedAt;
               keptRec[prev.id] = true;
             } else {
               var newId = entry.id && !byIdRec[entry.id] ? entry.id : uid();
-              updated.push({ id: newId, text: entry.text, done: false, createdAt: ds });
+              var nSub = { id: newId, text: entry.text, done: false, createdAt: ds };
+              if (Number.isInteger(entry.day) && entry.day >= 0 && entry.day <= 6) nSub.day = entry.day;
+              updated.push(nSub);
               keptRec[newId] = true;
             }
           });
@@ -7377,7 +7526,9 @@ function defaultState(){
         spec.addSubtasks.forEach(function(entry){
           var exists = entry.id && target.subtasks.some(function(s){ return s.id === entry.id; });
           var newId = (entry.id && !exists) ? entry.id : uid();
-          target.subtasks.push({ id: newId, text: entry.text, done: false, createdAt: ds });
+          var addedSub = { id: newId, text: entry.text, done: false, createdAt: ds };
+          if (isRecurring && Number.isInteger(entry.day) && entry.day >= 0 && entry.day <= 6) addedSub.day = entry.day;
+          target.subtasks.push(addedSub);
           if (!isRecurring && entry.durationMin) setSubLimit(ds, newId, entry.durationMin);
           applied.subtasks++;
         });
@@ -7777,19 +7928,23 @@ function defaultState(){
   }
 
   /* ===================== Render: pestaña Hábitos ===================== */
-  function renderPerDayInputsHtml(selectedDays, dayTasks, perDayOn, allDays){
+  function renderPerDayInputsHtml(selectedDays, dayTasks, perDayOn, allDays, existingItem){
     var sel = Array.isArray(selectedDays) ? selectedDays : [];
     var rows = DAY_UI.map(function(d){
       var val = (dayTasks && typeof dayTasks[String(d.day)] === "string") ? dayTasks[String(d.day)] : "";
+      var daySubsVal = activeRecurringSubtasks(existingItem, d.day).map(function(s){ return s.text; }).join(", ");
       var hideRow = !allDays && sel.indexOf(d.day) === -1;
       return (
         '<div class="routine-day-row" data-day-row="' + d.day + '"' + (hideRow ? ' hidden' : '') + '>' +
           '<span class="routine-day-label">' + DAY_FULL[d.day] + '</span>' +
-          '<input type="text" name="dayTask_' + d.day + '" maxlength="100" value="' + escapeHtml(val) + '" placeholder="Ej. Pecho (vacío = nombre general)" />' +
+          '<div class="routine-day-fields">' +
+            '<input type="text" name="dayTask_' + d.day + '" maxlength="100" value="' + escapeHtml(val) + '" placeholder="Ej. Pecho (vacío = nombre general)" />' +
+            '<input type="text" class="routine-day-subs-input" name="daySubs_' + d.day + '" maxlength="500" value="' + escapeHtml(daySubsVal) + '" placeholder="Subtareas de ' + DAY_FULL[d.day] + ' (separadas por coma)" />' +
+          '</div>' +
         '</div>'
       );
     }).join("");
-    var hint = allDays ? '' : '<div class="routine-day-hint"' + (sel.length ? ' hidden' : '') + '>Marca arriba los días para escribir la tarea de cada uno.</div>';
+    var hint = allDays ? '' : '<div class="routine-day-hint"' + (sel.length ? ' hidden' : '') + '>Marca arriba los días para escribir la tarea y subtareas de cada uno.</div>';
     return '<div class="routine-day-inputs"' + (perDayOn ? '' : ' hidden') + '>' + hint + rows + '</div>';
   }
   function syncPerDayForm(form){
@@ -7821,14 +7976,36 @@ function defaultState(){
     });
     return sanitizeDayTasks(raw, allowedDays);
   }
+  function collectSubtasksFromForm(form, allowedDays){
+    var genEl = form.elements["generalSubs"];
+    var general = genEl ? parseSubtaskTextList(genEl.value) : [];
+    var byDay = {};
+    var toggle = form.querySelector('input[name="perDayMode"]');
+    if (toggle && toggle.checked){
+      DAY_UI.forEach(function(d){
+        if (Array.isArray(allowedDays) && allowedDays.indexOf(d.day) === -1) return;
+        var el = form.elements["daySubs_" + d.day];
+        if (!el || !el.value) return;
+        var list = parseSubtaskTextList(el.value);
+        if (list.length) byDay[String(d.day)] = list;
+      });
+    }
+    return { general: general, byDay: byDay };
+  }
   function renderDayTaskChipsHtml(item, filterDays){
-    return DAY_UI.filter(function(d){
+    var genCount = activeRecurringSubtasks(item, null).length;
+    var genChip = genCount ? '<span class="routine-day-chip">↳ ' + genCount + ' sub.</span>' : '';
+    var dayChips = DAY_UI.filter(function(d){
       if (filterDays) return filterDays.indexOf(d.day) !== -1;
-      return !!(item.dayTasks && typeof item.dayTasks[String(d.day)] === "string" && item.dayTasks[String(d.day)].trim());
+      var hasText = !!(item.dayTasks && typeof item.dayTasks[String(d.day)] === "string" && item.dayTasks[String(d.day)].trim());
+      var hasSubs = activeRecurringSubtasks(item, d.day).length > 0;
+      return hasText || hasSubs;
     }).map(function(d){
       var dt = (item.dayTasks && typeof item.dayTasks[String(d.day)] === "string") ? item.dayTasks[String(d.day)].trim() : "";
-      return '<span class="routine-day-chip">' + d.label + (dt ? ' · ' + escapeHtml(dt) : '') + '</span>';
+      var subCount = activeRecurringSubtasks(item, d.day).length;
+      return '<span class="routine-day-chip">' + d.label + (dt ? ' · ' + escapeHtml(dt) : '') + (subCount ? ' (' + subCount + ' sub.)' : '') + '</span>';
     }).join("");
+    return genChip + dayChips;
   }
 
   function renderHabitos(){
@@ -7843,15 +8020,17 @@ function defaultState(){
         var rate   = habitCompletionRate(h);
         var rewardTag=rpgState().forged[h.id]||streak>=90?"🏆 Forjado":"+"+getHabitDailyReward(Math.max(1,streak))+" 🪙/día";
         var hDayChips = renderDayTaskChipsHtml(h, null);
-        var hHasDayTasks = !!(h.dayTasks && Object.keys(h.dayTasks).length > 0);
+        var hPerDayOn = !!((h.dayTasks && Object.keys(h.dayTasks).length > 0) || hasDaySubtasks(h));
+        var hGenSubsVal = activeRecurringSubtasks(h, null).map(function(s){ return s.text; }).join(", ");
         var hEditHtml = editingScheduleKey === "habit:" + h.id ? (
           '<form class="schedule-edit-form" data-action="save-schedule-edit" data-kind="habit" data-id="' + h.id + '" data-perday-form="habit">' +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">' +
               '<input type="text" name="editText" value="' + escapeHtml(h.text) + '" placeholder="Nombre del hábito" maxlength="120" required style="flex:1;min-width:160px;" />' +
               '<input type="time" name="editTime" value="' + escapeHtml(h.time || "") + '" title="Hora opcional" style="width:120px;" />' +
             '</div>' +
-            '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (hHasDayTasks ? 'checked' : '') + ' /><span>Tarea diferente por cada día</span></label>' +
-            renderPerDayInputsHtml(null, h.dayTasks, hHasDayTasks, true) +
+            '<input type="text" class="routine-general-subs" name="generalSubs" maxlength="500" value="' + escapeHtml(hGenSubsVal) + '" placeholder="Subtareas generales (separadas por coma)" />' +
+            '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (hPerDayOn ? 'checked' : '') + ' /><span>Tarea o subtareas diferentes por día</span></label>' +
+            renderPerDayInputsHtml(null, h.dayTasks, hPerDayOn, true, h) +
             '<div class="schedule-edit-actions">' +
               '<button type="submit" class="primary">Guardar</button>' +
               '<button type="button" class="btn-secondary" data-action="cancel-schedule-edit">Cancelar</button>' +
@@ -7868,7 +8047,7 @@ function defaultState(){
                   '<div class="switch-track"></div>' +
                   '<div class="switch-label-txt">' + (h.isPaused ? 'Pausado' : 'Activo') + '</div>' +
                 '</label>' +
-                '<button type="button" class="routine-edit-btn" data-action="edit-habit" data-id="' + h.id + '" title="Editar hábito y tareas por día" aria-label="Editar hábito">✎</button>' +
+                '<button type="button" class="routine-edit-btn" data-action="edit-habit" data-id="' + h.id + '" title="Editar hábito, subtareas y días" aria-label="Editar hábito">✎</button>' +
                 '<button class="hr-archive" data-action="archive-habit" data-id="' + h.id + '">Archivar</button>' +
               '</div>' +
             '</div>' +
@@ -7892,6 +8071,7 @@ function defaultState(){
           '<input type="text" name="routineText" placeholder="Nombre de la rutina (ej. Gimnasio)" maxlength="100" required style="flex:1;min-width:160px;" />' +
           '<input type="time" name="routineTime" title="Hora opcional" style="width:120px;" />' +
         '</div>' +
+        '<input type="text" class="routine-general-subs" name="generalSubs" maxlength="500" placeholder="Subtareas generales opcionales (separadas por coma)" />' +
         '<div style="width:100%;">' +
           '<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:6px;">Días de la semana:</div>' +
           '<div class="day-picker">' +
@@ -7904,8 +8084,8 @@ function defaultState(){
               );
             }).join("") +
           '</div>' +
-          '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" /><span>Tarea diferente por cada día</span></label>' +
-          renderPerDayInputsHtml([], null, false, false) +
+          '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" /><span>Tarea o subtareas diferentes por día</span></label>' +
+          renderPerDayInputsHtml([], null, false, false, null) +
         '</div>' +
         '<button type="submit" class="primary" style="align-self:flex-start;">Agregar rutina</button>' +
       '</form>'
@@ -7918,13 +8098,15 @@ function defaultState(){
       routineListHtml = state.routines.map(function(r){
         var dayChips = renderDayTaskChipsHtml(r, r.days || []);
         var timeChip = r.time ? '<span class="routine-time-chip">⏱ ' + escapeHtml(r.time) + '</span>' : "";
-        var rHasDayTasks = !!(r.dayTasks && Object.keys(r.dayTasks).length > 0);
+        var rPerDayOn = !!((r.dayTasks && Object.keys(r.dayTasks).length > 0) || hasDaySubtasks(r));
+        var rGenSubsVal = activeRecurringSubtasks(r, null).map(function(s){ return s.text; }).join(", ");
         var rEditHtml = editingScheduleKey === "routine:" + r.id ? (
           '<form class="schedule-edit-form" data-action="save-schedule-edit" data-kind="routine" data-id="' + r.id + '" data-perday-form="routine">' +
             '<div style="display:flex;gap:8px;flex-wrap:wrap;width:100%;">' +
               '<input type="text" name="editText" value="' + escapeHtml(r.text) + '" placeholder="Nombre de la rutina" maxlength="100" required style="flex:1;min-width:160px;" />' +
               '<input type="time" name="editTime" value="' + escapeHtml(r.time || "") + '" title="Hora opcional" style="width:120px;" />' +
             '</div>' +
+            '<input type="text" class="routine-general-subs" name="generalSubs" maxlength="500" value="' + escapeHtml(rGenSubsVal) + '" placeholder="Subtareas generales (separadas por coma)" />' +
             '<div style="width:100%;">' +
               '<div class="day-picker">' +
                 DAY_UI.map(function(d){
@@ -7937,8 +8119,8 @@ function defaultState(){
                   );
                 }).join("") +
               '</div>' +
-              '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (rHasDayTasks ? 'checked' : '') + ' /><span>Tarea diferente por cada día</span></label>' +
-              renderPerDayInputsHtml(r.days || [], r.dayTasks, rHasDayTasks, false) +
+              '<label class="routine-perday-toggle"><input type="checkbox" name="perDayMode" data-action="toggle-perday-mode" ' + (rPerDayOn ? 'checked' : '') + ' /><span>Tarea o subtareas diferentes por día</span></label>' +
+              renderPerDayInputsHtml(r.days || [], r.dayTasks, rPerDayOn, false, r) +
             '</div>' +
             '<div class="schedule-edit-actions">' +
               '<button type="submit" class="primary">Guardar</button>' +
@@ -9478,6 +9660,7 @@ function defaultState(){
           });
         }
         if (item.strictAlarm !== undefined && typeof item.strictAlarm !== "boolean") throw new Error("Indicador de alarma estricta inválido.");
+        if (item.day !== undefined && (!Number.isInteger(item.day) || item.day < 0 || item.day > 6)) throw new Error("Día de subtarea inválido.");
       });
     }
     checkItems(st.habits.concat(st.oneoff, st.routines), false); checkItems(st.projects, true);
@@ -10288,9 +10471,19 @@ function defaultState(){
                 if (pt) target = pt;
             });
         }
+        var isRecurringTarget = !!(state.habits.find(function(h){ return h.id === taskId; }) ||
+                                   state.routines.find(function(r){ return r.id === taskId; }));
         if (target) {
           if (!target.subtasks) target.subtasks = [];
-          target.subtasks.push({ id: uid(), text: text.trim(), done: false, createdAt: ds });
+          var newSub = { id: uid(), text: text.trim(), done: false, createdAt: ds };
+          if (isRecurringTarget){
+            var subDay = strToDate(ds).getDay();
+            var hasDayLabel = !!(target.dayTasks && typeof target.dayTasks[String(subDay)] === "string" && target.dayTasks[String(subDay)].trim());
+            if (hasDayLabel || activeRecurringSubtasks(target, subDay).length > 0){
+              newSub.day = subDay;
+            }
+          }
+          target.subtasks.push(newSub);
           openSubtasks[taskId] = true;
           persist(); renderActiveTab();
         }
@@ -10583,7 +10776,8 @@ function defaultState(){
       var rdays = [];
       for (var i = 0; i < checkboxes.length; i++){ rdays.push(parseInt(checkboxes[i].value, 10)); }
       var rDayTasks = collectDayTasksFromForm(routineForm, rdays);
-      var createdId = addRoutine(rtext, rdays, rtime, rDayTasks);
+      var rSubs = collectSubtasksFromForm(routineForm, rdays);
+      var createdId = addRoutine(rtext, rdays, rtime, rDayTasks, rSubs);
       if (createdId){
         routineForm.reset();
         syncPerDayForm(routineForm);
@@ -10602,9 +10796,9 @@ function defaultState(){
         var echecks = editScheduleForm.querySelectorAll('input[name="days"]:checked');
         var edays = [];
         for (var j = 0; j < echecks.length; j++){ edays.push(parseInt(echecks[j].value, 10)); }
-        updateRoutine(eid, etext, edays, etime, collectDayTasksFromForm(editScheduleForm, edays));
+        updateRoutine(eid, etext, edays, etime, collectDayTasksFromForm(editScheduleForm, edays), collectSubtasksFromForm(editScheduleForm, edays));
       } else if (kind === "habit"){
-        updateHabit(eid, etext, etime, collectDayTasksFromForm(editScheduleForm));
+        updateHabit(eid, etext, etime, collectDayTasksFromForm(editScheduleForm), collectSubtasksFromForm(editScheduleForm, null));
       }
       return;
     }
