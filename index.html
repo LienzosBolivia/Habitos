@@ -4078,7 +4078,7 @@ function defaultState(){
     });
     discardEmergencyNativeRequest();
     emergencyResetTracking();
-    stopStrictAlarmSound();renderStrictAlarmBanner();closeStudyProof();
+    renderStrictAlarmBanner();closeStudyProof();
     rouletteSpinning=false;closeRoulette();
     var saving=persist();
     render();updateCoinBar();updateNativeTimers();
@@ -5554,7 +5554,7 @@ function defaultState(){
     if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
       var title=document.createElement('strong');title.textContent='⏱ Temporizadores';box.appendChild(title);
       var help=document.createElement('p');help.textContent=emergencyActive()?'Sistema apagado. Cancela aquí las alarmas ya enviadas a Android.':location.hash==='#timer-help'?'Instala el puente desde Alarmas.':(entries.length?'Pendientes de activar.':'Activos en Android.');box.appendChild(help);
-      armed.forEach(function(e){var row=document.createElement('div');row.className='native-timer-row';var label=document.createElement('span');label.textContent=e.label+' · ';var countdown=document.createElement('b');countdown.dataset.armedCountdown=e.id;label.appendChild(countdown);row.appendChild(label);var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent=e.cancelling?'Reintentar cancelación':'Cancelar';cancel.dataset.action='native-cancel-armed';cancel.onclick=function(){cancelArmedTimer(e.id);};row.appendChild(cancel);box.appendChild(row);});
+      armed.forEach(function(e){var row=document.createElement('div');row.className='native-timer-row';var label=document.createElement('span');label.textContent=e.label+' · ';var countdown=document.createElement('b');countdown.dataset.armedCountdown=e.id;label.appendChild(countdown);row.appendChild(label);if(e.strict){var lock=document.createElement('span');lock.className='btn-secondary';lock.style.opacity='0.85';lock.style.cursor='default';lock.textContent='🔒 En Android (hasta ejecutar)';row.appendChild(lock);}else{var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent=e.cancelling?'Reintentar cancelación':'Cancelar';cancel.dataset.action='native-cancel-armed';cancel.onclick=function(){cancelArmedTimer(e.id);};row.appendChild(cancel);}box.appendChild(row);});
       entries.forEach(function(e){
         var row=document.createElement('div');row.className='native-timer-row';
         var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
@@ -6244,12 +6244,12 @@ function defaultState(){
     if (panelOpen){
       var strictChecked = hasStrictAlarm(ds, t.id);
       var rStrictId = "rstrict-" + rkey.replace(/[|]/g,"_");
-      var deniedMsg = '<div class="notif-denied-msg">Los avisos se guardan en Google Calendar. Si activas <b>Alarma estricta</b>, sonará sin detenerse hasta ejecutar la tarea.</div>';
+      var deniedMsg = '<div class="notif-denied-msg">Los avisos se guardan en Google Calendar. Si activas <b>Alarma estricta en Android</b>, la app de Android sonará a esa hora (incluso con la página cerrada) y no se apagará hasta que ejecutes la tarea.</div>';
       panelHtml = (
         '<div class="reminder-inline-form">' +
           '<label>⏰ Hora:</label>' +
           '<input type="time" id="rtime-' + rkey.replace(/[|]/g,"_") + '" value="' + escapeHtml(existingReminder || "") + '" />' +
-          '<label class="routine-perday-toggle" for="' + rStrictId + '"><input type="checkbox" id="' + rStrictId + '"' + (strictChecked ? ' checked' : '') + ' /><span>Alarma estricta (no para hasta ejecutar)</span></label>' +
+          '<label class="routine-perday-toggle" for="' + rStrictId + '"><input type="checkbox" id="' + rStrictId + '"' + (strictChecked ? ' checked' : '') + ' /><span>Alarma estricta en Android (no se apaga hasta ejecutar)</span></label>' +
           '<button class="btn-remind-save" data-action="save-reminder" data-date="' + ds + '" data-id="' + t.id + '">Guardar</button>' +
           (existingReminder ? '<button class="btn-remind-clear" data-action="clear-reminder" data-date="' + ds + '" data-id="' + t.id + '">Quitar</button>' : '') +
           (existingReminder ? '<button class="btn-remind-export" data-action="export-ics" data-date="' + ds + '" data-id="' + t.id + '">' + ICON_CALENDAR_SM + 'Agendar en Google Calendar</button>' : '') +
@@ -6835,10 +6835,8 @@ function defaultState(){
   }
 
 
-  /* ===================== Alarmas estrictas (no paran hasta ejecutar) ===================== */
+  /* ===================== Alarmas estrictas (suenan solo en Android hasta ejecutar) ===================== */
   var STRICT_ALARM_WINDOW_MS = 24 * 60 * 60 * 1000;
-  var strictAlarmInterval = null;
-  var strictAlarmAudioActive = false;
 
   function strictAlarmMap(){
     if (!state.strictAlarms || !isRecord(state.strictAlarms)) state.strictAlarms = {};
@@ -6927,7 +6925,6 @@ function defaultState(){
       if (state.nativeArmed && state.nativeArmed[nid]) delete state.nativeArmed[nid];
     });
     renderStrictAlarmBanner();
-    syncStrictAlarmAudio();
     if (!skipAndroidCancel && armedIds.length && nativeCanNavigate()){
       launchNativeTimer(activationUri({ nonce: armedIds[0], seconds: 0, label: "Alarma estricta" }, "cancel"));
     }
@@ -6942,43 +6939,6 @@ function defaultState(){
     }
     playTask(ds, id);
   }
-  function playStrictAlarmBeep(){
-    try {
-      if (!audioCtx){
-        var AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        audioCtx = new AC();
-      }
-      if (audioCtx.state === "suspended") audioCtx.resume().catch(function(){});
-      var t = audioCtx.currentTime;
-      [0, 0.28].forEach(function(offset, idx){
-        var osc = audioCtx.createOscillator();
-        var gain = audioCtx.createGain();
-        osc.type = "square";
-        osc.frequency.setValueAtTime(idx === 0 ? 880 : 1174, t + offset);
-        gain.gain.setValueAtTime(0.001, t + offset);
-        gain.gain.linearRampToValueAtTime(0.14, t + offset + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.001, t + offset + 0.22);
-        osc.connect(gain); gain.connect(audioCtx.destination);
-        osc.start(t + offset); osc.stop(t + offset + 0.24);
-      });
-    } catch(e){}
-  }
-  function stopStrictAlarmSound(){
-    if (strictAlarmInterval){ clearInterval(strictAlarmInterval); strictAlarmInterval = null; }
-    strictAlarmAudioActive = false;
-  }
-  function syncStrictAlarmAudio(){
-    var due = activeOverdueStrictAlarms();
-    var want = due.length > 0 && !emergencyActive() && !breakActive();
-    if (want && !strictAlarmAudioActive){
-      strictAlarmAudioActive = true;
-      playStrictAlarmBeep();
-      strictAlarmInterval = setInterval(playStrictAlarmBeep, 2200);
-    } else if (!want && strictAlarmAudioActive){
-      stopStrictAlarmSound();
-    }
-  }
   function renderStrictAlarmBanner(){
     var box = document.getElementById("strictAlarmBanner");
     if (!box) return;
@@ -6992,15 +6952,14 @@ function defaultState(){
     box.hidden = false;
     box.innerHTML =
       '<div class="strict-alarm-text">' +
-        '<strong>🚨 Alarma estricta · ' + escapeHtml(first.time) + (due.length > 1 ? ' (+' + (due.length - 1) + ' más)' : '') + '</strong>' +
-        '<span>' + escapeHtml(first.label) + ' — No dejará de sonar hasta que la ejecutes desde Bitácora.</span>' +
+        '<strong>🚨 Alarma estricta en Android · ' + escapeHtml(first.time) + (due.length > 1 ? ' (+' + (due.length - 1) + ' más)' : '') + '</strong>' +
+        '<span>' + escapeHtml(first.label) + ' — La alarma en la app de Android no se apagará hasta que ejecutes esta tarea.</span>' +
       '</div>' +
       '<button type="button" class="strict-alarm-cta" data-action="strict-execute" data-date="' + escapeHtml(first.ds) + '" data-id="' + escapeHtml(first.taskId) + '">▶ Ejecutar tarea ahora</button>';
   }
   function checkStrictAlarms(){
     if (!state || !dataReady || window.isImportingBackup) return;
     renderStrictAlarmBanner();
-    syncStrictAlarmAudio();
   }
   function getUnarmedStrictEntries(){
     return nativeTimerDesired().filter(function(e){ return !!e.strict; });
@@ -7705,6 +7664,7 @@ function defaultState(){
       if (res.counts.strict && getUnarmedStrictEntries().length){
         aiControlOpen = true;
         renderActiveTab();
+        if (nativeCanNavigate()) armAllStrictAlarmsAndroid();
       }
     } catch(e){
       var fb = document.getElementById("aiControlFeedback");
@@ -10313,12 +10273,18 @@ function defaultState(){
       var strictChk = document.getElementById("rstrict-" + reminderKey(saveDs, saveId).replace(/[|]/g,"_"));
       var wantStrict = !!(strictChk && strictChk.checked);
       var saveTask = getTasksForDate(saveDs).find(function(x){ return x.id === saveId; });
+      var cancelledStrictOnUncheck = false;
       if (wantStrict){
         setStrictAlarm(saveDs, saveId, timeVal, saveTask ? saveTask.text : (h ? h.text : r ? r.text : "Tarea"));
         if (h) h.strictAlarm = true;
         if (r) r.strictAlarm = true;
       } else {
-        clearStrictAlarmEntry(saveDs, saveId);
+        if (getArmedStrictAlarmIds(saveDs, saveId).length){
+          resolveStrictAlarm(saveDs, saveId);
+          cancelledStrictOnUncheck = true;
+        } else {
+          clearStrictAlarmEntry(saveDs, saveId);
+        }
         if (h) delete h.strictAlarm;
         if (r) delete r.strictAlarm;
       }
@@ -10330,13 +10296,25 @@ function defaultState(){
       checkStrictAlarms();
       
       connectCalendar();
-      showToast(wantStrict ? '🔔 Alarma estricta guardada. No dejará de sonar hasta ejecutar la tarea.' : 'Horario guardado en Bitácora. Comprueba arriba su confirmación en Calendar.');
+      if (wantStrict){
+        var pendingStrictNow = getUnarmedStrictEntries();
+        if (pendingStrictNow.length && nativeCanNavigate()){
+          armAllStrictAlarmsAndroid();
+        } else if (pendingStrictNow.length){
+          showToast('🔔 Alarma estricta guardada. Ábrela desde tu celular Android para activarla en la app de alarmas.');
+        } else {
+          showToast('🔔 Alarma estricta guardada. Se enviará a Android cuando falten menos de 24 h.');
+        }
+      } else if (!cancelledStrictOnUncheck){
+        showToast('Horario guardado en Bitácora. Comprueba arriba su confirmación en Calendar.');
+      }
 
     } else if (action === "clear-reminder"){
       var clearDs = el.getAttribute("data-date");
       var clearId = el.getAttribute("data-id");
       setReminder(clearDs, clearId, null);
-      clearStrictAlarmEntry(clearDs, clearId);
+      if (getArmedStrictAlarmIds(clearDs, clearId).length) resolveStrictAlarm(clearDs, clearId);
+      else clearStrictAlarmEntry(clearDs, clearId);
       
       /* Limpiar memoria permanente del hábito */
       var h = state.habits.find(function(x){ return x.id === clearId; });

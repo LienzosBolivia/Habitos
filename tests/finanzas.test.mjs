@@ -17,6 +17,7 @@ globalThis.localStorage = {
 };
 
 const { parseBankStatement, parseStatementNumber, parseStatementDate } = await import('../finanzas/parser.js');
+const { getFullCategoryCode, matchCategoryByCode } = await import('../finanzas/models.js');
 const { store, SCHEMA_VERSION, STORAGE_KEY } = await import('../finanzas/store.js');
 
 function mkLine(y, items) {
@@ -300,3 +301,89 @@ test('Static cleanliness audit: zero notification-listener or Gmail remnants in 
     }
   }
 });
+
+test('Category 2-3 letter codes: hierarchy, validation, glosa matching, auto-import and retroactive apply', () => {
+  store.resetToBlank();
+
+  // Configure root 1-letter codes and item 1-2 letter suffixes across depths
+  store.setCategoryCode('exp_alimentacion', 'a'); // root -> A
+  store.setCategoryCode('exp_super', 'su');       // depth 1 -> ASU
+  store.setCategoryCode('exp_mercado', 'm');      // 2-letter full code -> AM
+  store.setCategoryCode('exp_necesidades', 'N');  // root -> N
+  store.setCategoryCode('exp_internet', 'in');    // depth 3 -> NIN
+  store.setCategoryCode('inc_ingresos', 'I');     // income root -> I
+  store.setCategoryCode('inc_ventas', 've');      // income child -> IVE
+
+  // Smart prefix strip: typing "ALM" under root "A" stores "LM" -> full "ALM"
+  store.setCategoryCode('exp_almuerzos', 'ALM');
+  assert.equal(getFullCategoryCode(store.state.categories, 'exp_alimentacion'), ''); // 1-letter root never matches standalone
+  assert.equal(getFullCategoryCode(store.state.categories, 'exp_super'), 'ASU');
+  assert.equal(getFullCategoryCode(store.state.categories, 'exp_mercado'), 'AM');
+  assert.equal(getFullCategoryCode(store.state.categories, 'exp_almuerzos'), 'ALM');
+  assert.equal(getFullCategoryCode(store.state.categories, 'exp_internet'), 'NIN');
+  assert.equal(getFullCategoryCode(store.state.categories, 'inc_ventas'), 'IVE');
+
+  // Duplicate root letter and duplicate full code must throw
+  assert.throws(() => store.setCategoryCode('exp_transporte', 'A'), /ya está usada/);
+  assert.throws(() => store.setCategoryCode('exp_cafes', 'SU'), /ya está asignada/);
+
+  // Glosa matcher: case-insensitive, accents, punctuation, direction-aware, no substring false positives
+  assert.equal(matchCategoryByCode(store.state.categories, 'PAGO QR SIMPLE - ASU SUPER', 'debit')?.category.id, 'exp_super');
+  assert.equal(matchCategoryByCode(store.state.categories, 'Motivo: (nin) factura mes', 'debit')?.category.id, 'exp_internet');
+  assert.equal(matchCategoryByCode(store.state.categories, 'Traspaso #am verduras', 'debit')?.category.id, 'exp_mercado');
+  assert.equal(matchCategoryByCode(store.state.categories, 'PAGO ASUNCION SRL', 'debit'), null); // must NOT match ASU inside ASUNCION
+  assert.equal(matchCategoryByCode(store.state.categories, 'ABONO QR IVE CLIENTE', 'credit')?.category.id, 'inc_ventas');
+  assert.equal(matchCategoryByCode(store.state.categories, 'ABONO QR ASU REEMBOLSO', 'credit'), null); // expense code ignored on credit
+
+  // Auto-classification during statement import
+  const csv = [
+    'Fecha,Glosa,Debito,Credito,Saldo',
+    '01/11/2026,PAGO QR ASU Fidalga,120.00,,880.00',
+    '02/11/2026,PAGO QR (NIN) Entel fibra,200.00,,680.00',
+    '03/11/2026,ABONO QR IVE Pedido 44,,500.00,1180.00',
+    '04/11/2026,PAGO QR TCO Estacion Sur,80.00,,1100.00',
+  ].join('\n');
+
+  const parsed = parseBankStatement({ text: csv, fileName: 'nov2026.csv' });
+  const pv = store.previewStatementImport(parsed);
+  assert.equal(pv.newCount, 4);
+  assert.equal(pv.autoClassifiedCount, 3); // ASU, NIN, IVE matched; TCO not configured yet
+
+  const res = store.importStatement(parsed);
+  assert.equal(res.importedCount, 4);
+  assert.equal(res.autoClassifiedCount, 3);
+
+  const txs = store.state.transactions;
+  const txSuper = txs.find((t) => t.glosa.includes('ASU'));
+  const txNet = txs.find((t) => t.glosa.includes('NIN'));
+  const txInc = txs.find((t) => t.glosa.includes('IVE'));
+  const txFuel = txs.find((t) => t.glosa.includes('TCO'));
+
+  assert.equal(txSuper.status, 'classified');
+  assert.equal(txSuper.categoryId, 'exp_super');
+  assert.equal(txSuper.autoCategorizedByCode, 'ASU');
+
+  assert.equal(txNet.status, 'classified');
+  assert.equal(txNet.categoryId, 'exp_internet');
+  assert.equal(txNet.autoCategorizedByCode, 'NIN');
+
+  assert.equal(txInc.status, 'classified');
+  assert.equal(txInc.categoryId, 'inc_ventas');
+  assert.equal(txInc.autoCategorizedByCode, 'IVE');
+
+  assert.equal(txFuel.status, 'pending');
+  assert.equal(txFuel.categoryId, null);
+
+  // Retroactive apply after configuring T + CO -> TCO
+  store.setCategoryCode('exp_transporte', 'T');
+  store.setCategoryCode('exp_combustible', 'CO');
+  assert.equal(store.countPendingCodeMatches('all'), 1);
+
+  const applied = store.applyCategoryCodesToPending('all');
+  assert.equal(applied.matchedCount, 1);
+  assert.equal(txFuel.status, 'classified');
+  assert.equal(txFuel.categoryId, 'exp_combustible');
+  assert.equal(txFuel.autoCategorizedByCode, 'TCO');
+  assert.equal(store.countPendingCodeMatches('all'), 0);
+});
+

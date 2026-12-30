@@ -1611,6 +1611,7 @@ test('Strict alarms stay in 24h Android window, skip Phase 1 auto-start, render 
   assert.equal(overdue.length,1);
   assert.equal(overdue[0].taskId,'st1');
   a.checkStrictAlarms();
+  assert.equal(/playStrictAlarmBeep|syncStrictAlarmAudio/.test(source),false,'strict alarms must ring exclusively from Android, never inside the web page');
   const banner=w.document.getElementById('strictAlarmBanner');
   assert.equal(banner.hidden,false);
   assert.ok(banner.querySelector('[data-action="strict-execute"]'));

@@ -1018,3 +1018,49 @@ test('Finanzas statement scanner UI: no notifications/Gmail, exact CSV upload, c
   await page.waitForSelector('.fin-hero-patrimonio');
   assert.match(await page.locator('.fin-hero-patrimonio').innerText(), /Bs\s+75[.,]00/);
 }));
+
+test('Finanzas 2-3 letter category codes: inline editor, auto-classify on upload, and mobile layout', async () => withPage(async (page) => {
+  await page.evaluate(() => appTest.seed({}));
+
+  await page.locator('#finanzasBtn').click();
+  await page.waitForSelector('.fin-subnav');
+
+  // Open Árbol y Análisis -> Editor and set root "A" on Alimentación and "SU" on Supermercado
+  await page.locator('[data-fin-sub="analytics"]').click();
+  await page.locator('[data-fin-atab="tree"]').click();
+  await page.waitForSelector('[data-fin-code-input="exp_alimentacion"]');
+
+  await page.locator('[data-fin-code-input="exp_alimentacion"]').fill('A');
+  await page.locator('[data-fin-code-input="exp_alimentacion"]').dispatchEvent('change');
+  await page.waitForSelector('[data-fin-code-input="exp_super"]');
+  await page.locator('[data-fin-code-input="exp_super"]').fill('SU');
+  await page.locator('[data-fin-code-input="exp_super"]').dispatchEvent('change');
+
+  // Verify live full code pill ASU appears and no mobile overflow
+  assert.match(await page.locator('#fin-view-body').innerText(), /\bASU\b/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+
+  // Upload a CSV statement with ASU in one glosa and no code in another
+  await page.locator('[data-fin-sub="inbox"]').click();
+  const csv = [
+    'Fecha,Glosa,Debito,Credito,Saldo',
+    '10/11/2026,PAGO QR ASU Fidalga,120.00,,880.00',
+    '11/11/2026,PAGO QR Farmacorp,30.00,,850.00',
+  ].join('\n');
+  await page.locator('#fin-upload-input').setInputFiles({
+    name: 'claves_test.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csv, 'utf8'),
+  });
+  await page.waitForSelector('#fin-pv-confirm:not([disabled])');
+  assert.match(await page.locator('#fin-modal-panel').innerText(), /1 auto-clasif\. por clave/);
+  await page.locator('#fin-pv-confirm').click();
+  await page.waitForSelector('.fin-inbox-card');
+
+  const inboxText = await page.locator('#fin-view-body').innerText();
+  assert.match(inboxText, /⚡\s*ASU/);
+  assert.match(inboxText, /Alimentación → Supermercado/);
+  assert.match(inboxText, /Pendientes \(1\)/);
+  assert.match(inboxText, /Clasificados \(1\)/);
+}));
+

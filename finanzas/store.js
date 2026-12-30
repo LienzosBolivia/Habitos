@@ -14,9 +14,13 @@ import {
   SYSTEM_ADJUSTMENTS_ID,
   generateId,
   getBankMeta,
+  getBranchCodePrefix,
   getCategoryById,
   getDateRangeBounds,
   getDescendantIds,
+  getFullCategoryCode,
+  matchCategoryByCode,
+  normalizeCategoryCode,
   round2,
   toBOB,
 } from './models.js';
@@ -30,7 +34,7 @@ export function createBlankState() {
     isDemo: false,
     updatedAt: new Date().toISOString(),
     accounts: [],
-    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) })),
     statements: [],
     transactions: [],
     settings: {
@@ -68,8 +72,8 @@ function sanitizeLoadedState(parsed) {
       lastReconciledAt: a.lastReconciledAt || null,
     })) : [],
     categories: Array.isArray(parsed.categories) && parsed.categories.length
-      ? parsed.categories.map((c) => ({ ...c }))
-      : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
+      ? parsed.categories.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) }))
+      : DEFAULT_CATEGORIES.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) })),
     statements: Array.isArray(parsed.statements) ? parsed.statements.map((s) => ({ ...s })) : [],
     transactions: Array.isArray(parsed.transactions) ? parsed.transactions.map((t) => ({
       ...t,
@@ -224,19 +228,26 @@ class FinanceStore {
 
     let duplicateCount = 0;
     let newCount = 0;
+    let autoClassifiedCount = 0;
 
-    if (matchedAccount) {
-      const existingFingerprints = new Set(
+    const existingFingerprints = matchedAccount
+      ? new Set(
         this.state.transactions
           .filter((t) => t.accountId === matchedAccount.id && t.fingerprint)
           .map((t) => t.fingerprint)
-      );
-      for (const tx of parsed.transactions) {
-        if (tx.fingerprint && existingFingerprints.has(tx.fingerprint)) duplicateCount += 1;
-        else newCount += 1;
+      )
+      : null;
+
+    for (const tx of parsed.transactions) {
+      if (existingFingerprints && tx.fingerprint && existingFingerprints.has(tx.fingerprint)) {
+        duplicateCount += 1;
+      } else {
+        newCount += 1;
+        const direction = tx.direction === 'credit' ? 'credit' : 'debit';
+        if (matchCategoryByCode(this.state.categories, tx.glosa, direction)) {
+          autoClassifiedCount += 1;
+        }
       }
-    } else {
-      newCount = parsed.transactions.length;
     }
 
     return {
@@ -246,6 +257,7 @@ class FinanceStore {
       totalRows: parsed.transactions.length,
       newCount,
       duplicateCount,
+      autoClassifiedCount,
       mathAudit: parsed.mathAudit,
     };
   }
@@ -306,6 +318,7 @@ class FinanceStore {
 
     let importedCount = 0;
     let duplicateCount = 0;
+    let autoClassifiedCount = 0;
     const nowIso = new Date().toISOString();
 
     for (const row of parsed.transactions) {
@@ -322,6 +335,11 @@ class FinanceStore {
         continue;
       }
 
+      const direction = row.direction === 'credit' ? 'credit' : 'debit';
+      const glosa = String(row.glosa || 'Movimiento bancario').trim();
+      const codeMatch = matchCategoryByCode(this.state.categories, glosa, direction);
+      if (codeMatch) autoClassifiedCount += 1;
+
       const tx = {
         id: generateId('tx'),
         accountId: account.id,
@@ -330,16 +348,17 @@ class FinanceStore {
         dateKey: row.dateKey,
         amount: round2(row.amount),
         currency: account.currency,
-        direction: row.direction === 'credit' ? 'credit' : 'debit',
+        direction,
         runningBalance: row.runningBalance !== null && row.runningBalance !== undefined ? round2(row.runningBalance) : null,
-        glosa: String(row.glosa || 'Movimiento bancario').trim(),
+        glosa,
         channel: String(row.channel || '').trim(),
         location: String(row.location || '').trim(),
         txRef: String(row.txRef || '').trim(),
         note: '',
-        status: 'pending',
+        status: codeMatch ? 'classified' : 'pending',
         kind: 'normal',
-        categoryId: null,
+        categoryId: codeMatch ? codeMatch.category.id : null,
+        autoCategorizedByCode: codeMatch ? codeMatch.code : null,
         splits: null,
         transferGroupId: null,
         targetAccountId: null,
@@ -401,6 +420,7 @@ class FinanceStore {
       createdAccount,
       importedCount,
       duplicateCount,
+      autoClassifiedCount,
       continuityWarnings: continuity.gaps,
       newBalance: this.getAccountBalance(account.id),
     };
@@ -920,10 +940,66 @@ class FinanceStore {
   }
 
   /* ==========================================================================
-     Árbol Infinito de Categorías
+     Árbol Infinito de Categorías y Claves de 2-3 Letras
      ========================================================================== */
 
-  addCategory({ name, parentId = null, type = 'expense', color = '#2F7D63' }) {
+  _normalizeAndValidateCategoryCode({ catId = null, parentId = null, type = 'expense', rawCode = '' }) {
+    const raw = normalizeCategoryCode(rawCode, 3);
+    if (!raw) return '';
+
+    let clean = raw;
+    if (!parentId) {
+      // Rama principal: normalmente 1 letra (prefijo de rama), o 2-3 si es raíz independiente
+      const hasChildren = catId ? this.state.categories.some((c) => c.parentId === catId) : false;
+      clean = hasChildren ? raw.slice(0, 1) : raw;
+      const firstLetter = clean.slice(0, 1);
+      const rootConflict = this.state.categories.find(
+        (c) => c.id !== catId && !c.parentId && c.type === type && normalizeCategoryCode(c.code, 1) === firstLetter
+      );
+      if (rootConflict) {
+        throw new Error(`La letra inicial "${firstLetter}" ya está usada por la rama "${rootConflict.name}".`);
+      }
+    } else {
+      const prefix = getBranchCodePrefix(this.state.categories, parentId);
+      if (prefix) {
+        // Si el usuario escribió la clave completa incluyendo la letra de la rama (ej. "ASU" en rama "A"), quitar el prefijo
+        if (raw.length === 3 && raw[0] === prefix) {
+          clean = raw.slice(1, 3);
+        } else {
+          clean = raw.slice(0, 2);
+        }
+      } else {
+        if (raw.length === 1) {
+          throw new Error('Ingresa 2 o 3 letras, o configura primero la 1ª letra en la rama principal.');
+        }
+        clean = raw;
+      }
+    }
+
+    // Simular la lista resultante y verificar que no existan claves completas duplicadas en el mismo tipo
+    const candidateId = catId || '__candidate__';
+    const simulated = this.state.categories.map((c) => (c.id === catId ? { ...c, code: clean } : c));
+    if (!catId) {
+      simulated.push({ id: candidateId, name: '', parentId: parentId || null, type, code: clean });
+    }
+
+    const seen = new Map();
+    for (const c of simulated) {
+      if (c.type !== type || c.type === 'system') continue;
+      const full = getFullCategoryCode(simulated, c.id);
+      if (!full) continue;
+      if (seen.has(full)) {
+        const other = seen.get(full);
+        const otherName = other.id === candidateId ? (c.name || 'otra categoría') : (other.name || 'otra categoría');
+        throw new Error(`La clave "${full}" ya está asignada a "${otherName}".`);
+      }
+      seen.set(full, c);
+    }
+
+    return clean;
+  }
+
+  addCategory({ name, parentId = null, type = 'expense', color = '#2F7D63', code = '' }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Ingresa el nombre de la categoría.');
     let resolvedType = type;
@@ -933,19 +1009,77 @@ class FinanceStore {
       if (parent.type === 'system') throw new Error('No se pueden agregar subcategorías a Ajustes.');
       resolvedType = parent.type;
     }
-    const cat = { id: generateId(resolvedType === 'income' ? 'inc' : 'exp'), name: cleanName, parentId: parentId || null, type: resolvedType, color: color || '#2F7D63' };
+    const cleanCode = this._normalizeAndValidateCategoryCode({
+      catId: null,
+      parentId: parentId || null,
+      type: resolvedType,
+      rawCode: code,
+    });
+    const cat = {
+      id: generateId(resolvedType === 'income' ? 'inc' : 'exp'),
+      name: cleanName,
+      parentId: parentId || null,
+      type: resolvedType,
+      color: color || '#2F7D63',
+      code: cleanCode,
+    };
     this.state.categories.push(cat);
     this.notify();
     return cat;
   }
 
-  updateCategory(catId, { name, color }) {
+  updateCategory(catId, { name, color, code }) {
     const cat = getCategoryById(this.state.categories, catId);
     if (!cat) throw new Error('Categoría no encontrada.');
+    if (code !== undefined) {
+      cat.code = this._normalizeAndValidateCategoryCode({
+        catId: cat.id,
+        parentId: cat.parentId,
+        type: cat.type,
+        rawCode: code,
+      });
+    }
     if (name !== undefined && String(name).trim()) cat.name = String(name).trim();
     if (color) cat.color = color;
     this.notify();
     return cat;
+  }
+
+  setCategoryCode(catId, rawCode) {
+    return this.updateCategory(catId, { code: rawCode });
+  }
+
+  countPendingCodeMatches(accountId = 'active') {
+    const txs = accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId);
+    let count = 0;
+    for (const tx of txs) {
+      if (tx.status !== 'pending') continue;
+      if (matchCategoryByCode(this.state.categories, tx.glosa, tx.direction)) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  applyCategoryCodesToPending(accountId = 'all') {
+    const txs = accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId);
+    let matchedCount = 0;
+    let totalPending = 0;
+    for (const tx of txs) {
+      if (tx.status !== 'pending') continue;
+      totalPending += 1;
+      const match = matchCategoryByCode(this.state.categories, tx.glosa, tx.direction);
+      if (match) {
+        tx.status = 'classified';
+        tx.kind = 'normal';
+        tx.categoryId = match.category.id;
+        tx.autoCategorizedByCode = match.code;
+        tx.splits = null;
+        matchedCount += 1;
+      }
+    }
+    if (matchedCount > 0) this.notify();
+    return { matchedCount, totalPending };
   }
 
   deleteCategory(catId) {

@@ -16,9 +16,12 @@ import {
   flattenCategoryOptions,
   formatDateTime,
   formatMoney,
+  getBranchCodePrefix,
   getCategoryAncestors,
   getCategoryById,
   getCategoryPath,
+  getFullCategoryCode,
+  normalizeCategoryCode,
   round2,
   toBOB,
   toInputDateTime,
@@ -109,6 +112,7 @@ export function openStatementUploadModal(ctx, initialFiles = null) {
           </div>
           <div class="fin-preview-counts">
             <span><strong>${pv.newCount}</strong> mov. nuevo${pv.newCount === 1 ? '' : 's'}</span>
+            ${pv.autoClassifiedCount > 0 ? `<span class="fin-text-income">· ⚡ ${pv.autoClassifiedCount} auto-clasif. por clave</span>` : ''}
             ${pv.duplicateCount > 0 ? `<span class="fin-muted">· ${pv.duplicateCount} duplicado${pv.duplicateCount === 1 ? '' : 's'} omitido${pv.duplicateCount === 1 ? '' : 's'}</span>` : ''}
             ${m.verifiedRowsCount > 0 ? `<span class="fin-text-income">· ${m.verifiedRowsCount}/${pv.totalRows} saldos fila verificados</span>` : ''}
             ${m.rowMismatches?.length ? `<span class="fin-text-amber">· ${m.rowMismatches.length} fila(s) con diferencia</span>` : ''}
@@ -184,6 +188,7 @@ export function openStatementUploadModal(ctx, initialFiles = null) {
 
       let totalNew = 0;
       let totalDup = 0;
+      let totalAuto = 0;
       const touchedAccountIds = new Set();
       let lastBalance = null;
       let lastCurrency = 'BOB';
@@ -195,6 +200,7 @@ export function openStatementUploadModal(ctx, initialFiles = null) {
           });
           totalNew += res.importedCount;
           totalDup += res.duplicateCount;
+          totalAuto += res.autoClassifiedCount || 0;
           touchedAccountIds.add(res.account.id);
           lastBalance = res.newBalance;
           lastCurrency = res.account.currency;
@@ -207,7 +213,8 @@ export function openStatementUploadModal(ctx, initialFiles = null) {
         const balNote = touchedAccountIds.size === 1 && lastBalance !== null
           ? ` Saldo exacto: ${formatMoney(lastBalance, lastCurrency)}.`
           : '';
-        ctx.toast(`Importados ${toImport.length} extracto(s): ${totalNew} mov. nuevos${totalDup ? `, ${totalDup} duplicados omitidos` : ''}.${balNote}`, 'success');
+        const autoNote = totalAuto > 0 ? `, ${totalAuto} auto-clasificados por clave` : '';
+        ctx.toast(`Importados ${toImport.length} extracto(s): ${totalNew} mov. nuevos${autoNote}${totalDup ? `, ${totalDup} duplicados omitidos` : ''}.${balNote}`, 'success');
       } catch (err) {
         globalError = err.message || 'No se pudo completar la importación.';
         renderModal();
@@ -589,10 +596,36 @@ export function renderAnalyticsView(container, ctx) {
   } else {
     const expTree = buildCategoryTree(store.state.categories, 'expense');
     const incTree = buildCategoryTree(store.state.categories, 'income');
-    const renderBranch = (nodes) => !nodes.length ? '' : `<ul class="fin-tree-list">${nodes.map((n) => `
+    const configuredCodes = store.state.categories
+      .filter((c) => c.type !== 'system')
+      .map((c) => ({ cat: c, full: getFullCategoryCode(store.state.categories, c.id), path: getCategoryPath(store.state.categories, c.id) }))
+      .filter((x) => x.full);
+    const pendingMatches = store.countPendingCodeMatches('all');
+
+    const renderBranch = (nodes) => !nodes.length ? '' : `<ul class="fin-tree-list">${nodes.map((n) => {
+      const isRoot = !n.parentId;
+      const ownCode = normalizeCategoryCode(n.code, 3);
+      const prefix = isRoot ? '' : getBranchCodePrefix(store.state.categories, n.id);
+      const fullCode = getFullCategoryCode(store.state.categories, n.id);
+      const maxLen = isRoot ? (n.children.length > 0 ? 1 : 3) : (prefix ? 2 : 3);
+      const codeEditorHtml = isRoot
+        ? `<span class="fin-code-editor is-root" title="1ª letra de la rama principal (ej. A para Alimentación)">
+            <input type="text" class="fin-code-input is-root fin-mono" data-fin-code-input="${escapeHtml(n.id)}" value="${escapeHtml(ownCode)}" maxlength="${maxLen}" placeholder="1ª" aria-label="Letra de rama para ${escapeHtml(n.name)}" />
+          </span>`
+        : `<span class="fin-code-editor is-child" title="Clave automática: ${prefix ? `1ª letra (${prefix}) + 1–2 letras del ítem` : 'Configura la 1ª letra en la rama principal o escribe 2–3 letras'}">
+            ${prefix ? `<span class="fin-code-prefix fin-mono">${escapeHtml(prefix)}</span>` : ''}
+            <input type="text" class="fin-code-input is-child fin-mono" data-fin-code-input="${escapeHtml(n.id)}" value="${escapeHtml(ownCode)}" maxlength="${maxLen}" placeholder="${prefix ? '2ª-3ª' : '2-3'}" aria-label="Clave para ${escapeHtml(n.name)}" />
+            ${fullCode ? `<span class="fin-code-full fin-mono">${escapeHtml(fullCode)}</span>` : ''}
+          </span>`;
+
+      return `
       <li>
         <div class="fin-tree-row">
-          <div class="fin-tree-label"><span class="fin-dot" style="background:${escapeHtml(n.color)}"></span><span>${escapeHtml(n.name)}</span></div>
+          <div class="fin-tree-label">
+            <span class="fin-dot" style="background:${escapeHtml(n.color)}"></span>
+            <span class="fin-tree-name">${escapeHtml(n.name)}</span>
+            ${codeEditorHtml}
+          </div>
           <div class="fin-tree-actions">
             <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm" data-fin-cat-child="${escapeHtml(n.id)}">+ Hijo</button>
             <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm" data-fin-cat-edit="${escapeHtml(n.id)}">Editar</button>
@@ -600,20 +633,33 @@ export function renderAnalyticsView(container, ctx) {
           </div>
         </div>
         ${renderBranch(n.children)}
-      </li>`).join('')}</ul>`;
+      </li>`;
+    }).join('')}</ul>`;
 
     bodyHtml = `
+      <div class="fin-card fin-code-banner">
+        <div class="fin-code-banner-main">
+          <strong>Claves automáticas en motivo de pago (2–3 letras)</strong>
+          <p class="fin-hint" style="margin:3px 0 0;">
+            Pon la <strong>1ª letra</strong> en cada rama principal (ej. <code>A</code> en Alimentación) y <strong>1 o 2 letras</strong> en cada ítem (ej. <code>SU</code> → <code>ASU</code>). Cuando escribas <code>ASU</code> en el motivo de tu pago, al subir el extracto se separará automáticamente.
+          </p>
+        </div>
+        <div class="fin-code-banner-actions">
+          ${pendingMatches > 0 ? `<button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-apply-codes-btn">⚡ Aplicar a pendientes (${pendingMatches})</button>` : ''}
+          ${configuredCodes.length > 0 ? `<button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-copy-codes-btn">Copiar guía (${configuredCodes.length})</button>` : ''}
+        </div>
+      </div>
       <div class="fin-tree-grid">
         <section class="fin-card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <div><h3 style="margin:0;font-size:15px;">Árbol de Gastos</h3><p class="fin-hint">Profundidad infinita</p></div>
+            <div><h3 style="margin:0;font-size:15px;">Árbol de Gastos</h3><p class="fin-hint">1ª letra en raíz · 2ª y 3ª letra en cada ítem</p></div>
             <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" data-fin-cat-root="expense">+ Raíz</button>
           </div>
           ${renderBranch(expTree)}
         </section>
         <section class="fin-card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <div><h3 style="margin:0;font-size:15px;">Árbol de Ingresos</h3><p class="fin-hint">Fuentes para Sankey</p></div>
+            <div><h3 style="margin:0;font-size:15px;">Árbol de Ingresos</h3><p class="fin-hint">Fuentes para Sankey y claves de abono</p></div>
             <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" data-fin-cat-root="income">+ Raíz</button>
           </div>
           ${renderBranch(incTree)}
@@ -736,15 +782,85 @@ export function renderAnalyticsView(container, ctx) {
       try { store.deleteCategory(id); ctx.toast('Categoría eliminada.'); } catch (err) { ctx.toast(err.message, 'error'); }
     }
   }));
+
+  container.querySelectorAll('[data-fin-code-input]').forEach((input) => {
+    input.addEventListener('input', () => {
+      const clean = normalizeCategoryCode(input.value, Number(input.getAttribute('maxlength')) || 3);
+      if (input.value !== clean) input.value = clean;
+    });
+    input.addEventListener('change', () => {
+      const id = input.getAttribute('data-fin-code-input');
+      const cat = getCategoryById(store.state.categories, id);
+      if (!cat) return;
+      try {
+        store.setCategoryCode(id, input.value);
+        const full = getFullCategoryCode(store.state.categories, id);
+        ctx.toast(full ? `Clave ${full} guardada en ${cat.name}.` : `Clave actualizada en ${cat.name}.`, 'success');
+      } catch (err) {
+        input.value = normalizeCategoryCode(cat.code, 3);
+        ctx.toast(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelector('#fin-apply-codes-btn')?.addEventListener('click', () => {
+    const res = store.applyCategoryCodesToPending('all');
+    if (res.matchedCount > 0) {
+      ctx.toast(`Se clasificaron ${res.matchedCount} movimiento(s) pendientes usando tus claves.`, 'success');
+    } else {
+      ctx.toast('No se encontraron pendientes que coincidan con tus claves.', 'info');
+    }
+  });
+
+  container.querySelector('#fin-copy-codes-btn')?.addEventListener('click', async () => {
+    const lines = store.state.categories
+      .filter((c) => c.type !== 'system')
+      .map((c) => ({ full: getFullCategoryCode(store.state.categories, c.id), path: getCategoryPath(store.state.categories, c.id), type: c.type }))
+      .filter((x) => x.full)
+      .sort((a, b) => a.type.localeCompare(b.type) || a.full.localeCompare(b.full))
+      .map((x) => `${x.full} — ${x.path}`);
+    const text = `CLAVES DE FINANZAS (motivo de pago)\n${lines.join('\n')}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      ctx.toast(`Guía copiada (${lines.length} claves).`, 'success');
+    } catch {
+      ctx.toast('No se pudo copiar automáticamente.', 'error');
+    }
+  });
 }
 
 function openCategoryModal({ type = 'expense', parentId = null, existing = null }, ctx) {
-  const parent = parentId ? getCategoryById(store.state.categories, parentId) : null;
+  const effectiveParentId = existing ? existing.parentId : parentId;
+  const parent = effectiveParentId ? getCategoryById(store.state.categories, effectiveParentId) : null;
+  const isRoot = !effectiveParentId;
+  const hasChildren = existing ? store.state.categories.some((c) => c.parentId === existing.id) : false;
+  const prefix = isRoot ? '' : getBranchCodePrefix(store.state.categories, effectiveParentId);
+  const currentCode = existing ? normalizeCategoryCode(existing.code, 3) : '';
+  const maxLen = isRoot ? (hasChildren ? 1 : 3) : (prefix ? 2 : 3);
+  const initialFull = isRoot
+    ? (currentCode.length >= 2 ? currentCode : '')
+    : (prefix ? (currentCode ? `${prefix}${currentCode}` : '') : (currentCode.length >= 2 ? currentCode : ''));
+
+  const codeHelpText = isRoot
+    ? '1ª letra que identifica esta rama principal (ej. A para Alimentación). Cada ítem hijo heredará esta letra.'
+    : prefix
+      ? `Hereda la 1ª letra "${prefix}" de su rama principal. Escribe 1 o 2 letras para este ítem (ej. SU → ${prefix}SU).`
+      : 'Configura la 1ª letra en la rama principal o escribe aquí una clave completa de 2 o 3 letras.';
+
   ctx.openModal(`
     <div class="fin-panel-head"><h2>${existing ? 'Editar categoría' : parent ? `Subcategoría en ${escapeHtml(parent.name)}` : 'Nueva categoría raíz'}</h2><button type="button" class="fin-btn fin-btn-icon" data-fin-modal-close>✕</button></div>
     <form id="fin-form-cat">
       <div class="fin-panel-body">
         <div class="fin-form-group"><label class="fin-label">Nombre</label><input type="text" name="name" class="fin-input" required value="${existing ? escapeHtml(existing.name) : ''}" /></div>
+        <div class="fin-form-group">
+          <label class="fin-label">${isRoot ? 'Letra de rama principal (1ª letra)' : 'Clave de ítem para extractos (2–3 letras)'}</label>
+          <div class="fin-code-modal-row">
+            ${!isRoot && prefix ? `<span class="fin-code-prefix is-lg fin-mono">${escapeHtml(prefix)}</span>` : ''}
+            <input type="text" name="code" id="fin-cat-code-input" class="fin-input fin-mono" value="${escapeHtml(currentCode)}" maxlength="${maxLen}" placeholder="${isRoot ? 'Ej: A' : (prefix ? 'Ej: SU' : 'Ej: ASU')}" style="text-transform:uppercase;max-width:130px;letter-spacing:0.1em;font-weight:700;" />
+            <span id="fin-cat-code-preview" class="fin-code-full fin-mono" style="${initialFull ? '' : 'display:none;'}">${escapeHtml(initialFull)}</span>
+          </div>
+          <p class="fin-hint" style="margin-top:5px;">${escapeHtml(codeHelpText)}</p>
+        </div>
         <div class="fin-form-group"><label class="fin-label">Color</label><input type="color" name="color" class="fin-input" value="${existing ? escapeHtml(existing.color) : (parent ? escapeHtml(parent.color) : '#2F7D63')}" style="height:38px;padding:3px;" /></div>
       </div>
       <div class="fin-panel-foot">
@@ -752,12 +868,27 @@ function openCategoryModal({ type = 'expense', parentId = null, existing = null 
         <button type="submit" class="fin-btn fin-btn-primary">${existing ? 'Guardar' : 'Crear'}</button>
       </div>
     </form>`);
+
+  const codeInput = document.getElementById('fin-cat-code-input');
+  const codePreview = document.getElementById('fin-cat-code-preview');
+  codeInput?.addEventListener('input', () => {
+    const clean = normalizeCategoryCode(codeInput.value, maxLen);
+    if (codeInput.value !== clean) codeInput.value = clean;
+    const full = isRoot
+      ? (clean.length >= 2 ? clean : '')
+      : (prefix ? (clean ? `${prefix}${clean}` : '') : (clean.length >= 2 ? clean : ''));
+    if (codePreview) {
+      codePreview.textContent = full;
+      codePreview.style.display = full ? '' : 'none';
+    }
+  });
+
   document.getElementById('fin-form-cat').addEventListener('submit', (e) => {
     e.preventDefault(); e.stopPropagation();
     const fd = new FormData(e.target);
     try {
-      if (existing) store.updateCategory(existing.id, { name: fd.get('name'), color: fd.get('color') });
-      else store.addCategory({ name: fd.get('name'), parentId, type, color: fd.get('color') });
+      if (existing) store.updateCategory(existing.id, { name: fd.get('name'), color: fd.get('color'), code: fd.get('code') });
+      else store.addCategory({ name: fd.get('name'), parentId, type, color: fd.get('color'), code: fd.get('code') });
       ctx.closeModal(); ctx.toast('Árbol actualizado.', 'success');
     } catch (err) { ctx.toast(err.message, 'error'); }
   });
@@ -778,7 +909,7 @@ export function renderLedgerView(container, ctx) {
       if (kindFilter === 'transfer' && tx.kind !== 'transfer') return false;
       if (kindFilter === 'split' && tx.kind !== 'split') return false;
       if (kindFilter === 'adjustment' && tx.kind !== 'adjustment') return false;
-      if (search && !`${tx.glosa} ${tx.note} ${tx.bankName} ${tx.channel || ''} ${tx.location || ''} ${tx.txRef || ''}`.toLowerCase().includes(search)) return false;
+      if (search && !`${tx.glosa} ${tx.note} ${tx.bankName} ${tx.channel || ''} ${tx.location || ''} ${tx.txRef || ''} ${tx.autoCategorizedByCode || ''}`.toLowerCase().includes(search)) return false;
       return true;
     });
 
@@ -793,7 +924,9 @@ export function renderLedgerView(container, ctx) {
     } else if (tx.kind === 'split' && Array.isArray(tx.splits)) {
       catHtml = `<span class="fin-chip fin-chip-brass">Dividido (${tx.splits.length})</span><div class="fin-split-list">${tx.splits.map((s) => `<span>· ${escapeHtml(getCategoryById(store.state.categories, s.categoryId)?.name || '—')}: <strong class="fin-mono">${escapeHtml(formatMoney(s.amount, tx.currency))}</strong></span>`).join('')}</div>`;
     } else if (tx.kind === 'adjustment') catHtml = '<span class="fin-chip fin-chip-neutral">Ajuste conciliación</span>';
-    else catHtml = escapeHtml(getCategoryPath(store.state.categories, tx.categoryId));
+    else {
+      catHtml = `${escapeHtml(getCategoryPath(store.state.categories, tx.categoryId))}${tx.autoCategorizedByCode ? ` <span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>` : ''}`;
+    }
 
     return `<tr>
       <td style="white-space:nowrap;">${escapeHtml(formatDateTime(tx.date))}</td>

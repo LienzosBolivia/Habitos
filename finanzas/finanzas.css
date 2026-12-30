@@ -1859,3 +1859,132 @@ main#app:has(#finanzasMount) {
   }
 }
 
+/* ============================================================================
+   Claves automáticas de categorías (2–3 letras)
+   ============================================================================ */
+
+.fin-code-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  border-color: rgba(201, 151, 74, 0.32);
+  background: linear-gradient(135deg, rgba(201, 151, 74, 0.08), var(--fin-surface));
+}
+
+.fin-code-banner-main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.fin-code-banner-main code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fin-bg-deep);
+  border: 1px solid var(--fin-border);
+  color: var(--fin-brass-light);
+  font-size: 11px;
+}
+
+.fin-code-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fin-tree-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.fin-tree-name {
+  min-width: 0;
+}
+
+.fin-code-editor {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.fin-code-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--fin-brass-dim);
+  color: var(--fin-brass-light);
+  border: 1px solid rgba(201, 151, 74, 0.35);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.fin-code-prefix.is-lg {
+  min-width: 34px;
+  height: 36px;
+  font-size: 14px;
+}
+
+.fin-code-input {
+  width: 44px;
+  height: 24px;
+  padding: 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--fin-border-strong);
+  background: var(--fin-bg-deep);
+  color: var(--fin-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fin-code-input.is-root {
+  width: 34px;
+  border-color: rgba(201, 151, 74, 0.45);
+  color: var(--fin-brass-light);
+}
+
+.fin-code-input::placeholder {
+  color: var(--fin-faint);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.fin-code-input:focus {
+  border-color: var(--fin-brass-light);
+  box-shadow: 0 0 0 2px rgba(201, 151, 74, 0.22);
+}
+
+.fin-code-full {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--fin-income-soft);
+  color: var(--fin-income);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.fin-code-modal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

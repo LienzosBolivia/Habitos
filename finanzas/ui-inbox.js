@@ -15,7 +15,8 @@ export function buildCategorySelectOptions(categories, { types, selectedId = '' 
     .map((opt) => {
       const indent = '\u00A0\u00A0'.repeat(opt.depth * 2);
       const prefix = opt.depth > 0 ? '└ ' : '';
-      return `<option value="${escapeHtml(opt.id)}" ${opt.id === selectedId ? 'selected' : ''}>${indent}${prefix}${escapeHtml(opt.name)}</option>`;
+      const codeTag = opt.fullCode ? ` [${opt.fullCode}]` : '';
+      return `<option value="${escapeHtml(opt.id)}" ${opt.id === selectedId ? 'selected' : ''}>${indent}${prefix}${escapeHtml(opt.name)}${escapeHtml(codeTag)}</option>`;
     })
     .join('');
 }
@@ -79,7 +80,7 @@ export function renderInboxView(container, ctx) {
         <ul class="fin-steps-list">
           <li><strong>1. Escaneo local y privado:</strong> tus extractos PDF o CSV nunca salen de tu dispositivo (solo se respaldan en tu Drive si lo activas).</li>
           <li><strong>2. Auditoría fila por fila:</strong> verifica <code>Saldo Inicial + Entradas − Salidas = Saldo Final</code> al centavo y evita duplicados si subes el mismo mes dos veces.</li>
-          <li><strong>3. Clasificación y gráficos:</strong> cada movimiento pasa a Bandeja para asignarlo a tu árbol de categorías, Treemap, flujo Sankey y billetera de Efectivo.</li>
+          <li><strong>3. Clasificación automática por claves:</strong> configura claves de 2–3 letras en <strong>Árbol → Editor</strong> y al escribirlas en el motivo del pago se separan solas.</li>
         </ul>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-inbox-go-accounts">Crear cuenta manual</button>
@@ -105,6 +106,7 @@ export function renderInboxView(container, ctx) {
   const summary = store.getAccountSummary(selectedAccId);
   const allTxForScope = store.getTransactionsForAccount(selectedAccId);
   const filter = ctx.inboxFilter || 'all';
+  const pendingCodeMatches = store.countPendingCodeMatches(selectedAccId);
 
   let visibleTx = allTxForScope;
   if (filter === 'pending') visibleTx = allTxForScope.filter((t) => t.status === 'pending');
@@ -155,7 +157,7 @@ export function renderInboxView(container, ctx) {
     } else if (tx.kind === 'adjustment') {
       badgeHtml = '<span class="fin-chip fin-chip-neutral">Ajuste</span>';
     } else {
-      badgeHtml = `<span class="fin-chip fin-chip-income">${escapeHtml(getCategoryPath(store.state.categories, tx.categoryId))}</span>`;
+      badgeHtml = `<span class="fin-chip fin-chip-income">${escapeHtml(getCategoryPath(store.state.categories, tx.categoryId))}</span>${tx.autoCategorizedByCode ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>` : ''}`;
     }
 
     return `
@@ -228,6 +230,7 @@ export function renderInboxView(container, ctx) {
         <button type="button" class="fin-pill-btn ${filter === 'pending' ? 'active' : ''}" data-fin-ifilter="pending">Pendientes (${summary.pendingCount})</button>
         <button type="button" class="fin-pill-btn ${filter === 'classified' ? 'active' : ''}" data-fin-ifilter="classified">Clasificados (${summary.classifiedCount})</button>
       </div>
+      ${pendingCodeMatches > 0 ? `<button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-inbox-apply-codes">⚡ Aplicar claves (${pendingCodeMatches})</button>` : ''}
       ${summary.pendingCount > 0 ? `<button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-classify-next">Clasificar siguiente (${summary.pendingCount})</button>` : ''}
     </div>
 
@@ -245,6 +248,14 @@ export function renderInboxView(container, ctx) {
     ctx.inboxFilter = b.getAttribute('data-fin-ifilter');
     renderInboxView(container, ctx);
   }));
+  container.querySelector('#fin-inbox-apply-codes')?.addEventListener('click', () => {
+    const res = store.applyCategoryCodesToPending(selectedAccId);
+    if (res.matchedCount > 0) {
+      ctx.toast(`Se clasificaron ${res.matchedCount} movimiento(s) automáticamente por clave.`, 'success');
+    } else {
+      ctx.toast('No hubo coincidencias nuevas con tus claves.', 'info');
+    }
+  });
   container.querySelector('#fin-classify-next')?.addEventListener('click', () => {
     const next = allTxForScope.find((t) => t.status === 'pending');
     if (next) openClassificationDrawer(next.id, ctx);

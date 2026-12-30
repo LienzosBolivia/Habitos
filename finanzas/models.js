@@ -211,6 +211,89 @@ export function buildCategoryTree(categories, typeFilter = null) {
   return roots;
 }
 
+export function normalizeCategoryCode(raw, maxLen = 3) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, maxLen);
+}
+
+export function getRootCategory(categories, id) {
+  const ancestors = getCategoryAncestors(categories, id);
+  return ancestors.length ? ancestors[0] : null;
+}
+
+export function getBranchCodePrefix(categories, id) {
+  const root = getRootCategory(categories, id);
+  if (!root) return '';
+  const code = normalizeCategoryCode(root.code, 3);
+  return code ? code.slice(0, 1) : '';
+}
+
+export function getFullCategoryCode(categories, id) {
+  const cat = getCategoryById(categories, id);
+  if (!cat || cat.type === 'system') return '';
+  if (!cat.parentId) {
+    const rootCode = normalizeCategoryCode(cat.code, 3);
+    // 1-letter root code is a branch prefix only (never matched standalone to avoid false positives)
+    return rootCode.length >= 2 ? rootCode : '';
+  }
+  const prefix = getBranchCodePrefix(categories, cat.id);
+  if (prefix) {
+    const suffix = normalizeCategoryCode(cat.code, 2);
+    return suffix.length >= 1 ? `${prefix}${suffix}` : '';
+  }
+  const standalone = normalizeCategoryCode(cat.code, 3);
+  return standalone.length >= 2 ? standalone : '';
+}
+
+export function matchCategoryByCode(categories, glosa, direction = null) {
+  const raw = String(glosa || '');
+  if (!raw.trim() || !Array.isArray(categories) || categories.length === 0) return null;
+
+  const expectedType = direction === 'credit' ? 'income' : direction === 'debit' ? 'expense' : null;
+  const codeMap = new Map();
+  for (const cat of categories) {
+    if (cat.type === 'system') continue;
+    if (expectedType && cat.type !== expectedType) continue;
+    const full = getFullCategoryCode(categories, cat.id);
+    if (full.length >= 2 && full.length <= 3 && !codeMap.has(full)) {
+      codeMap.set(full, cat);
+    }
+  }
+  if (codeMap.size === 0) return null;
+
+  const upper = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+
+  // Priority 1: explicitly tagged code like #ASU or [ASU]
+  const taggedRx = /(?:^|[^A-Z0-9])(?:#([A-Z]{2,3})|\[([A-Z]{2,3})\])(?=$|[^A-Z])/g;
+  let m;
+  while ((m = taggedRx.exec(upper)) !== null) {
+    const token = m[1] || m[2];
+    if (codeMap.has(token)) {
+      return { category: codeMap.get(token), code: token };
+    }
+  }
+
+  // Priority 2: standalone 2-3 letter tokens (prefer 3-letter codes over 2-letter codes)
+  const tokens = upper.split(/[^A-Z]+/).filter((t) => t.length >= 2 && t.length <= 3);
+  let best = null;
+  for (const token of tokens) {
+    const cat = codeMap.get(token);
+    if (!cat) continue;
+    if (!best || token.length > best.code.length) {
+      best = { category: cat, code: token };
+      if (token.length === 3) return best;
+    }
+  }
+  return best;
+}
+
 export function flattenCategoryOptions(categories, { types = ['expense', 'income', 'system'], excludeIds = [] } = {}) {
   const exclude = new Set(excludeIds);
   const filtered = categories.filter((c) => types.includes(c.type) && !exclude.has(c.id));
@@ -227,6 +310,8 @@ export function flattenCategoryOptions(categories, { types = ['expense', 'income
         depth,
         path: getCategoryPath(categories, child.id),
         color: child.color,
+        code: normalizeCategoryCode(child.code, 3),
+        fullCode: getFullCategoryCode(categories, child.id),
         protected: Boolean(child.protected),
       });
       visit(child.id, depth + 1);
@@ -235,7 +320,17 @@ export function flattenCategoryOptions(categories, { types = ['expense', 'income
   visit(null, 0);
   for (const item of filtered) {
     if (!out.some((o) => o.id === item.id)) {
-      out.push({ id: item.id, name: item.name, type: item.type, depth: 0, path: getCategoryPath(categories, item.id), color: item.color, protected: Boolean(item.protected) });
+      out.push({
+        id: item.id,
+        name: item.name,
+        type: item.type,
+        depth: 0,
+        path: getCategoryPath(categories, item.id),
+        color: item.color,
+        code: normalizeCategoryCode(item.code, 3),
+        fullCode: getFullCategoryCode(categories, item.id),
+        protected: Boolean(item.protected),
+      });
     }
   }
   return out;
