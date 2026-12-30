@@ -1600,6 +1600,8 @@ test('Strict alarms stay in 24h Android window, skip Phase 1 auto-start, render 
   assert.equal(strictEntry.strict,true);
   const uri=a.nativeTimerIntent(strictEntry);
   assert.match(uri,/&strict=1/);
+  a.updateNativeTimers();
+  assert.equal(w.document.getElementById('nativeTimerPanel').hidden,true,'strict alarms must not clutter #nativeTimerPanel');
 
   // Phase 1 must NOT silently auto-start a strict alarm task when time arrives.
   now=at(10,5);

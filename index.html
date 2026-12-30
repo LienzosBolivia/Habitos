@@ -5412,7 +5412,11 @@ function defaultState(){
         if(!isRecord(row)||typeof row.id!=='string'||!/^[a-z0-9]{5,100}$/.test(row.id))return;
         var start=Number(row.started),end=Number(row.ends),sent=nativeTimerData.sent[row.id];
         if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return;
-        state.nativeArmed[row.id]={id:row.id,label:(sent&&sent.label)||'Alarma estricta',started:start+offset,at:end+offset,kind:row.strict?'strict':'legacy',strict:!!row.strict,sourceKey:(sent&&sent.sourceKey)||'strict:'+row.id};
+        var srcKey=(sent&&sent.sourceKey)||'strict:'+row.id;
+        Object.keys(state.nativeArmed).forEach(function(oldId){
+          if(oldId!==row.id&&state.nativeArmed[oldId]&&state.nativeArmed[oldId].sourceKey===srcKey)delete state.nativeArmed[oldId];
+        });
+        state.nativeArmed[row.id]={id:row.id,label:(sent&&sent.label)||'Alarma estricta',started:start+offset,at:end+offset,kind:row.strict?'strict':'legacy',strict:!!row.strict,sourceKey:srcKey};
         added++;
       });
       if(added>0){
@@ -5541,6 +5545,9 @@ function defaultState(){
     if(changed){nativeTimerRows='';persist();}
     // nativeApplied receipts intentionally survive: deleting history must not permit a second charge.
   }
+  function isStrictTimerEntry(e){
+    return !!(e&&(e.strict||e.kind==='strict'||String(e.key||'').indexOf('strict:')===0||String(e.sourceKey||'').indexOf('strict:')===0));
+  }
   function updateNativeTimers(){
     if(!dataReady||document.hidden)return;
     pruneNativeHistory();
@@ -5549,13 +5556,16 @@ function defaultState(){
     var entries=nativeTimerDesired();if(resumeUnconfirmedNativeTimer(entries))return;var now=nowMs(),stale=Object.keys(nativeTimerData.sent).filter(function(id){var e=nativeTimerData.sent[id];return e.at>now&&!entries.some(function(x){return x.id===id;});});
     Object.keys(nativeTimerData.sent).forEach(function(id){if(nativeTimerData.sent[id].at<now-86400000)delete nativeTimerData.sent[id];});
     var armed=Object.values(state.nativeArmed||{}).filter(function(e){return e.at>now;});
-    var signature=JSON.stringify([armed.map(function(e){return [e.id,!!e.cancelling];}),entries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),stale]);
-    box.hidden=!entries.length&&!stale.length&&!armed.length;
+    var visibleEntries=entries.filter(function(e){return !isStrictTimerEntry(e);});
+    var visibleArmed=armed.filter(function(e){return !isStrictTimerEntry(e);});
+    var visibleStale=stale.filter(function(id){return !isStrictTimerEntry(nativeTimerData.sent[id]);});
+    var signature=JSON.stringify([visibleArmed.map(function(e){return [e.id,!!e.cancelling];}),visibleEntries.map(function(e){return [e.id,e.label,!!nativeTimerData.sent[e.id]];}),visibleStale]);
+    box.hidden=!visibleEntries.length&&!visibleStale.length&&!visibleArmed.length;
     if(signature!==nativeTimerRows){nativeTimerRows=signature;box.replaceChildren();
       var title=document.createElement('strong');title.textContent='⏱ Temporizadores';box.appendChild(title);
-      var help=document.createElement('p');help.textContent=emergencyActive()?'Sistema apagado. Cancela aquí las alarmas ya enviadas a Android.':location.hash==='#timer-help'?'Instala el puente desde Alarmas.':(entries.length?'Pendientes de activar.':'Activos en Android.');box.appendChild(help);
-      armed.forEach(function(e){var row=document.createElement('div');row.className='native-timer-row';var label=document.createElement('span');label.textContent=e.label+' · ';var countdown=document.createElement('b');countdown.dataset.armedCountdown=e.id;label.appendChild(countdown);row.appendChild(label);if(e.strict){var lock=document.createElement('span');lock.className='btn-secondary';lock.style.opacity='0.85';lock.style.cursor='default';lock.textContent='🔒 En Android (hasta ejecutar)';row.appendChild(lock);}else{var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent=e.cancelling?'Reintentar cancelación':'Cancelar';cancel.dataset.action='native-cancel-armed';cancel.onclick=function(){cancelArmedTimer(e.id);};row.appendChild(cancel);}box.appendChild(row);});
-      entries.forEach(function(e){
+      var help=document.createElement('p');help.textContent=emergencyActive()?'Sistema apagado. Cancela aquí las alarmas ya enviadas a Android.':location.hash==='#timer-help'?'Instala el puente desde Alarmas.':(visibleEntries.length?'Pendientes de activar.':'Activos en Android.');box.appendChild(help);
+      visibleArmed.forEach(function(e){var row=document.createElement('div');row.className='native-timer-row';var label=document.createElement('span');label.textContent=e.label+' · ';var countdown=document.createElement('b');countdown.dataset.armedCountdown=e.id;label.appendChild(countdown);row.appendChild(label);var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent=e.cancelling?'Reintentar cancelación':'Cancelar';cancel.dataset.action='native-cancel-armed';cancel.onclick=function(){cancelArmedTimer(e.id);};row.appendChild(cancel);box.appendChild(row);});
+      visibleEntries.forEach(function(e){
         var row=document.createElement('div');row.className='native-timer-row';
         var name=document.createElement('span');name.textContent=e.label+' · ';var count=document.createElement('b');count.dataset.nativeCountdown=e.id;name.appendChild(count);row.appendChild(name);
         var link=document.createElement('a');link.className='btn-secondary';link.textContent=nativeTimerData.sent[e.id]?'Reintentar':'Programar aviso';link.href=nativeTimerIntent(e);link.dataset.nativeRequest=e.id;
@@ -5567,11 +5577,11 @@ function defaultState(){
         });row.appendChild(link);
         var copy=document.createElement('button');copy.className='btn-secondary';copy.textContent='Copiar tiempo';copy.type='button';copy.onclick=function(){copyNativeTimer(e.id);};row.appendChild(copy);box.appendChild(row);
       });
-      stale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
+      visibleStale.forEach(function(id){var e=nativeTimerData.sent[id],p=document.createElement('p');p.textContent='⚠ Cambiaste o pausaste «'+e.label+'». Cancela el temporizador anterior en Reloj.';var b=document.createElement('button');b.type='button';b.className='btn-secondary';b.textContent='Ya lo cancelé';b.onclick=function(){delete nativeTimerData.sent[id];saveNativeTimers();nativeTimerRows='';updateNativeTimers();};p.appendChild(b);box.appendChild(p);});
 
     }
-    armed.forEach(function(e){var node=box.querySelector('[data-armed-countdown="'+e.id+'"]');if(node)node.textContent=formatCountdown(e.at-now);});
-    entries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
+    visibleArmed.forEach(function(e){var node=box.querySelector('[data-armed-countdown="'+e.id+'"]');if(node)node.textContent=formatCountdown(e.at-now);});
+    visibleEntries.forEach(function(e){var node=box.querySelector('[data-native-countdown="'+e.id+'"]');if(node)node.textContent=fmtMS(Math.ceil((e.at-now)/1000));var link=box.querySelector('[data-native-request="'+e.id+'"]');if(link)link.href=nativeTimerIntent(e);});
   }
   function copyNativeTimer(id){
     var entry=nativeTimerDesired().find(function(e){return e.id===id;});if(!entry){showToast('Este plazo ya terminó o cambió.');return;}
