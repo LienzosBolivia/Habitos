@@ -6,7 +6,7 @@
  *     y cajón de clasificación Inbox Zero (Normal / Transferencia + Retiro ATM / Dividir Pago).
  */
 
-import { escapeHtml, flattenCategoryOptions, formatDateTime, formatMoney, generateId, getCategoryPath, round2 } from './models.js';
+import { escapeHtml, extractCounterpartyAccount, flattenCategoryOptions, formatDateTime, formatMoney, generateId, getCategoryPath, round2 } from './models.js';
 import { store } from './store.js';
 
 export function buildCategorySelectOptions(categories, { types, selectedId = '' }) {
@@ -157,7 +157,14 @@ export function renderInboxView(container, ctx) {
     } else if (tx.kind === 'adjustment') {
       badgeHtml = '<span class="fin-chip fin-chip-neutral">Ajuste</span>';
     } else {
-      badgeHtml = `<span class="fin-chip fin-chip-income">${escapeHtml(getCategoryPath(store.state.categories, tx.categoryId))}</span>${tx.autoCategorizedByCode ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>` : ''}`;
+      const autoTag = tx.autoCategorizedByCode
+        ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>`
+        : tx.autoCategorizedByAccount
+          ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ Cta. ${escapeHtml(tx.autoCategorizedByAccount)}</span>`
+          : tx.autoCategorizedByKeyword
+            ? `<span class="fin-chip fin-chip-brass">⚡ "${escapeHtml(tx.autoCategorizedByKeyword)}"</span>`
+            : '';
+      badgeHtml = `<span class="fin-chip fin-chip-income">${escapeHtml(getCategoryPath(store.state.categories, tx.categoryId))}</span>${autoTag}`;
     }
 
     return `
@@ -298,6 +305,11 @@ export function openClassificationDrawer(txId, ctx) {
   let selectedMatchId = matches[0] ? matches[0].id : '';
   let transferMode = matches.length > 0 ? 'pair' : 'account';
   let noteDraft = tx.note || '';
+  let rememberKeywordDraft = '';
+  const detectedAccount = extractCounterpartyAccount(tx.glosa, acc?.accountNumber || '');
+  const existingAccountRule = detectedAccount ? store.getAccountRule(detectedAccount.key, tx.direction) : null;
+  let rememberAccountChecked = Boolean(existingAccountRule);
+  let rememberAccountDraft = detectedAccount ? detectedAccount.display : (tx.autoCategorizedByAccount || '');
   let errorMsg = '';
 
   let splitRows = Array.isArray(tx.splits) && tx.splits.length >= 2
@@ -322,10 +334,28 @@ export function openClassificationDrawer(txId, ctx) {
 
     let bodyHtml = '';
     if (activeMode === 'normal') {
+      const accountRuleLabel = detectedAccount
+        ? `Asignar siempre el Nº de cuenta <strong class="fin-mono">${escapeHtml(detectedAccount.display)}</strong> a esta categoría`
+        : 'Asignar siempre todas las transferencias del mismo Nº de cuenta a esta categoría';
       bodyHtml = `
         <div class="fin-form-group">
           <label class="fin-label" for="fin-drw-cat">${isDebit ? 'Rama de gasto' : 'Rama de ingreso'}</label>
           <select id="fin-drw-cat" class="fin-select">${buildCategorySelectOptions(store.state.categories, { types: categoryTypes, selectedId: selectedCatId })}</select>
+        </div>
+        <div class="fin-form-group fin-account-rule-box">
+          <label class="fin-checkbox-row" for="fin-drw-acc-rule" style="align-items:flex-start;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="fin-drw-acc-rule" ${rememberAccountChecked ? 'checked' : ''} style="margin-top:2px;" />
+            <span style="font-size:12.5px;line-height:1.35;">${accountRuleLabel}</span>
+          </label>
+          ${rememberAccountChecked && !detectedAccount ? `
+            <input type="text" id="fin-drw-acc-num" class="fin-input fin-mono" value="${escapeHtml(rememberAccountDraft)}" placeholder="Ej. 701-51234567-3-89" style="margin-top:8px;" />
+          ` : ''}
+          <p class="fin-hint" style="margin:5px 0 0;">Aplica automáticamente a los movimientos pendientes y futuros extractos con esa cuenta (siempre podrás editarlos manualmente).</p>
+        </div>
+        <div class="fin-form-group">
+          <label class="fin-label" for="fin-drw-kw">Recordar palabra/frase del motivo (opcional)</label>
+          <input type="text" id="fin-drw-kw" class="fin-input" value="${escapeHtml(rememberKeywordDraft)}" placeholder="Ej. Hipermaxi, Farmacorp, pago luz..." />
+          <p class="fin-hint" style="margin-top:4px;">Si este QR tiene motivo fijo, guarda aquí una palabra o frase para que futuros extractos se clasifiquen solos.</p>
         </div>
         <div class="fin-form-group">
           <label class="fin-label" for="fin-drw-note">Nota corta (opcional)</label>
@@ -432,6 +462,12 @@ export function openClassificationDrawer(txId, ctx) {
     panel.querySelector('#fin-drw-cancel').addEventListener('click', close);
     panel.querySelectorAll('[data-fin-mode]').forEach((b) => b.addEventListener('click', () => { errorMsg = ''; activeMode = b.getAttribute('data-fin-mode'); renderDrawer(); }));
     panel.querySelector('#fin-drw-note')?.addEventListener('input', (e) => { noteDraft = e.target.value; });
+    panel.querySelector('#fin-drw-kw')?.addEventListener('input', (e) => { rememberKeywordDraft = e.target.value; });
+    panel.querySelector('#fin-drw-acc-rule')?.addEventListener('change', (e) => {
+      rememberAccountChecked = e.target.checked;
+      if (!detectedAccount) renderDrawer();
+    });
+    panel.querySelector('#fin-drw-acc-num')?.addEventListener('input', (e) => { rememberAccountDraft = e.target.value; });
     panel.querySelector('#fin-drw-cat')?.addEventListener('change', (e) => { selectedCatId = e.target.value; });
     panel.querySelector('#fin-drw-target')?.addEventListener('change', (e) => { selectedTargetAccId = e.target.value; });
     panel.querySelector('#fin-ensure-cash')?.addEventListener('click', () => {
@@ -483,8 +519,33 @@ export function openClassificationDrawer(txId, ctx) {
     panel.querySelector('#fin-drw-save').addEventListener('click', () => {
       try {
         if (activeMode === 'normal') {
+          let savedAccountRule = null;
+          if (rememberAccountChecked) {
+            const accToSave = detectedAccount ? detectedAccount.display : rememberAccountDraft;
+            savedAccountRule = store.setAccountRule({
+              accountNumber: accToSave,
+              direction: tx.direction,
+              categoryId: selectedCatId,
+            });
+          } else if (existingAccountRule) {
+            store.removeAccountRule(existingAccountRule.id);
+          }
+
           store.classifyNormal(tx.id, { categoryId: selectedCatId, note: noteDraft });
-          ctx.toast('Movimiento clasificado.', 'success');
+
+          const addedKw = Boolean(rememberKeywordDraft.trim());
+          if (addedKw) store.addCategoryKeyword(selectedCatId, rememberKeywordDraft);
+
+          if (savedAccountRule || addedKw) {
+            const extra = store.applyCategoryCodesToPending('all');
+            const parts = ['Movimiento clasificado'];
+            if (savedAccountRule) parts.push(`cta. ${savedAccountRule.accountDisplay} guardada`);
+            if (addedKw) parts.push('palabra guardada');
+            if (extra.matchedCount > 0) parts.push(`+${extra.matchedCount} pendiente(s) auto-clasificados`);
+            ctx.toast(`${parts.join(' · ')}.`, 'success');
+          } else {
+            ctx.toast('Movimiento clasificado.', 'success');
+          }
         } else if (activeMode === 'transfer') {
           const res = store.classifyTransfer(tx.id, { targetAccountId: selectedTargetAccId, linkedTxId: transferMode === 'pair' && selectedMatchId ? selectedMatchId : null, note: noteDraft });
           ctx.toast(res.linkedExisting ? 'Transferencia interna enlazada.' : 'Transferencia registrada.', 'success');

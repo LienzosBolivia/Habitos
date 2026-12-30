@@ -19,8 +19,10 @@ import {
   getDateRangeBounds,
   getDescendantIds,
   getFullCategoryCode,
-  matchCategoryByCode,
+  matchCategoryAuto,
+  normalizeAccountRuleKey,
   normalizeCategoryCode,
+  normalizeCategoryKeywords,
   round2,
   toBOB,
 } from './models.js';
@@ -34,7 +36,12 @@ export function createBlankState() {
     isDemo: false,
     updatedAt: new Date().toISOString(),
     accounts: [],
-    categories: DEFAULT_CATEGORIES.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) })),
+    categories: DEFAULT_CATEGORIES.map((c) => ({
+      ...c,
+      code: normalizeCategoryCode(c.code, 3),
+      keywords: normalizeCategoryKeywords(c.keywords),
+    })),
+    accountRules: [],
     statements: [],
     transactions: [],
     settings: {
@@ -72,8 +79,20 @@ function sanitizeLoadedState(parsed) {
       lastReconciledAt: a.lastReconciledAt || null,
     })) : [],
     categories: Array.isArray(parsed.categories) && parsed.categories.length
-      ? parsed.categories.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) }))
-      : DEFAULT_CATEGORIES.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3) })),
+      ? parsed.categories.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3), keywords: normalizeCategoryKeywords(c.keywords) }))
+      : DEFAULT_CATEGORIES.map((c) => ({ ...c, code: normalizeCategoryCode(c.code, 3), keywords: normalizeCategoryKeywords(c.keywords) })),
+    accountRules: Array.isArray(parsed.accountRules)
+      ? parsed.accountRules
+        .map((r) => ({
+          id: r.id || generateId('arule'),
+          accountKey: normalizeAccountRuleKey(r.accountKey || r.accountDisplay),
+          accountDisplay: String(r.accountDisplay || r.accountKey || '').trim().slice(0, 32),
+          direction: r.direction === 'credit' ? 'credit' : 'debit',
+          categoryId: r.categoryId || '',
+          createdAt: r.createdAt || new Date().toISOString(),
+        }))
+        .filter((r) => r.accountKey && r.categoryId)
+      : [],
     statements: Array.isArray(parsed.statements) ? parsed.statements.map((s) => ({ ...s })) : [],
     transactions: Array.isArray(parsed.transactions) ? parsed.transactions.map((t) => ({
       ...t,
@@ -238,13 +257,14 @@ class FinanceStore {
       )
       : null;
 
+    const ownAccNum = parsed.accountNumber || matchedAccount?.accountNumber || '';
     for (const tx of parsed.transactions) {
       if (existingFingerprints && tx.fingerprint && existingFingerprints.has(tx.fingerprint)) {
         duplicateCount += 1;
       } else {
         newCount += 1;
         const direction = tx.direction === 'credit' ? 'credit' : 'debit';
-        if (matchCategoryByCode(this.state.categories, tx.glosa, direction)) {
+        if (matchCategoryAuto(this.state.categories, tx.glosa, direction, { accountRules: this.state.accountRules, ownAccountNumber: ownAccNum })) {
           autoClassifiedCount += 1;
         }
       }
@@ -337,8 +357,11 @@ class FinanceStore {
 
       const direction = row.direction === 'credit' ? 'credit' : 'debit';
       const glosa = String(row.glosa || 'Movimiento bancario').trim();
-      const codeMatch = matchCategoryByCode(this.state.categories, glosa, direction);
-      if (codeMatch) autoClassifiedCount += 1;
+      const autoMatch = matchCategoryAuto(this.state.categories, glosa, direction, {
+        accountRules: this.state.accountRules,
+        ownAccountNumber: account.accountNumber || parsed.accountNumber || '',
+      });
+      if (autoMatch) autoClassifiedCount += 1;
 
       const tx = {
         id: generateId('tx'),
@@ -355,10 +378,12 @@ class FinanceStore {
         location: String(row.location || '').trim(),
         txRef: String(row.txRef || '').trim(),
         note: '',
-        status: codeMatch ? 'classified' : 'pending',
+        status: autoMatch ? 'classified' : 'pending',
         kind: 'normal',
-        categoryId: codeMatch ? codeMatch.category.id : null,
-        autoCategorizedByCode: codeMatch ? codeMatch.code : null,
+        categoryId: autoMatch ? autoMatch.category.id : null,
+        autoCategorizedByCode: autoMatch ? (autoMatch.code || null) : null,
+        autoCategorizedByKeyword: autoMatch ? (autoMatch.keyword || null) : null,
+        autoCategorizedByAccount: autoMatch ? (autoMatch.account || null) : null,
         splits: null,
         transferGroupId: null,
         targetAccountId: null,
@@ -999,7 +1024,7 @@ class FinanceStore {
     return clean;
   }
 
-  addCategory({ name, parentId = null, type = 'expense', color = '#2F7D63', code = '' }) {
+  addCategory({ name, parentId = null, type = 'expense', color = '#2F7D63', code = '', keywords = [] }) {
     const cleanName = String(name || '').trim();
     if (!cleanName) throw new Error('Ingresa el nombre de la categoría.');
     let resolvedType = type;
@@ -1022,13 +1047,14 @@ class FinanceStore {
       type: resolvedType,
       color: color || '#2F7D63',
       code: cleanCode,
+      keywords: normalizeCategoryKeywords(keywords),
     };
     this.state.categories.push(cat);
     this.notify();
     return cat;
   }
 
-  updateCategory(catId, { name, color, code }) {
+  updateCategory(catId, { name, color, code, keywords }) {
     const cat = getCategoryById(this.state.categories, catId);
     if (!cat) throw new Error('Categoría no encontrada.');
     if (code !== undefined) {
@@ -1038,6 +1064,9 @@ class FinanceStore {
         type: cat.type,
         rawCode: code,
       });
+    }
+    if (keywords !== undefined) {
+      cat.keywords = normalizeCategoryKeywords(keywords);
     }
     if (name !== undefined && String(name).trim()) cat.name = String(name).trim();
     if (color) cat.color = color;
@@ -1049,12 +1078,73 @@ class FinanceStore {
     return this.updateCategory(catId, { code: rawCode });
   }
 
+  addCategoryKeyword(catId, rawKeyword) {
+    const cat = getCategoryById(this.state.categories, catId);
+    if (!cat || cat.type === 'system') return null;
+    const incoming = normalizeCategoryKeywords(rawKeyword);
+    if (!incoming.length) return cat;
+    const merged = normalizeCategoryKeywords([...(cat.keywords || []), ...incoming]);
+    cat.keywords = merged;
+    this.notify();
+    return cat;
+  }
+
+  getAccountRule(accountNumber, direction) {
+    const key = normalizeAccountRuleKey(accountNumber);
+    if (!key) return null;
+    const dir = direction === 'credit' ? 'credit' : 'debit';
+    return (this.state.accountRules || []).find((r) => r.accountKey === key && r.direction === dir) || null;
+  }
+
+  setAccountRule({ accountNumber, direction, categoryId }) {
+    const key = normalizeAccountRuleKey(accountNumber);
+    if (!key) throw new Error('Ingresa un número de cuenta válido (al menos 6 dígitos).');
+    const cat = getCategoryById(this.state.categories, categoryId);
+    if (!cat || cat.type === 'system') throw new Error('Categoría inválida para la regla de cuenta.');
+    const dir = direction === 'credit' ? 'credit' : 'debit';
+    const display = String(accountNumber || key).replace(/\s+/g, '').slice(0, 32);
+    if (!Array.isArray(this.state.accountRules)) this.state.accountRules = [];
+    const existing = this.state.accountRules.find((r) => r.accountKey === key && r.direction === dir);
+    if (existing) {
+      existing.categoryId = cat.id;
+      existing.accountDisplay = display;
+      this.notify();
+      return existing;
+    }
+    const rule = {
+      id: generateId('arule'),
+      accountKey: key,
+      accountDisplay: display,
+      direction: dir,
+      categoryId: cat.id,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.accountRules.push(rule);
+    this.notify();
+    return rule;
+  }
+
+  removeAccountRule(ruleId) {
+    if (!Array.isArray(this.state.accountRules)) return false;
+    const before = this.state.accountRules.length;
+    this.state.accountRules = this.state.accountRules.filter((r) => r.id !== ruleId);
+    if (this.state.accountRules.length !== before) {
+      this.notify();
+      return true;
+    }
+    return false;
+  }
+
   countPendingCodeMatches(accountId = 'active') {
     const txs = accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId);
     let count = 0;
     for (const tx of txs) {
       if (tx.status !== 'pending') continue;
-      if (matchCategoryByCode(this.state.categories, tx.glosa, tx.direction)) {
+      const acc = this.getAccountById(tx.accountId);
+      if (matchCategoryAuto(this.state.categories, tx.glosa, tx.direction, {
+        accountRules: this.state.accountRules,
+        ownAccountNumber: acc?.accountNumber || '',
+      })) {
         count += 1;
       }
     }
@@ -1068,12 +1158,18 @@ class FinanceStore {
     for (const tx of txs) {
       if (tx.status !== 'pending') continue;
       totalPending += 1;
-      const match = matchCategoryByCode(this.state.categories, tx.glosa, tx.direction);
+      const acc = this.getAccountById(tx.accountId);
+      const match = matchCategoryAuto(this.state.categories, tx.glosa, tx.direction, {
+        accountRules: this.state.accountRules,
+        ownAccountNumber: acc?.accountNumber || '',
+      });
       if (match) {
         tx.status = 'classified';
         tx.kind = 'normal';
         tx.categoryId = match.category.id;
-        tx.autoCategorizedByCode = match.code;
+        tx.autoCategorizedByCode = match.code || null;
+        tx.autoCategorizedByKeyword = match.keyword || null;
+        tx.autoCategorizedByAccount = match.account || null;
         tx.splits = null;
         matchedCount += 1;
       }
@@ -1091,6 +1187,9 @@ class FinanceStore {
     for (const tx of this.state.transactions) {
       if (tx.categoryId === cat.id) tx.categoryId = fallbackId;
       if (Array.isArray(tx.splits)) for (const s of tx.splits) if (s.categoryId === cat.id) s.categoryId = fallbackId;
+    }
+    if (Array.isArray(this.state.accountRules)) {
+      this.state.accountRules = this.state.accountRules.filter((r) => r.categoryId !== cat.id);
     }
     this.state.categories = this.state.categories.filter((c) => c.id !== cat.id);
     this.notify();

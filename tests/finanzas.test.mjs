@@ -17,7 +17,7 @@ globalThis.localStorage = {
 };
 
 const { parseBankStatement, parseStatementNumber, parseStatementDate } = await import('../finanzas/parser.js');
-const { getFullCategoryCode, matchCategoryByCode } = await import('../finanzas/models.js');
+const { getFullCategoryCode, matchCategoryByCode, extractCounterpartyAccount } = await import('../finanzas/models.js');
 const { store, SCHEMA_VERSION, STORAGE_KEY } = await import('../finanzas/store.js');
 
 function mkLine(y, items) {
@@ -386,4 +386,133 @@ test('Category 2-3 letter codes: hierarchy, validation, glosa matching, auto-imp
   assert.equal(txFuel.autoCategorizedByCode, 'TCO');
   assert.equal(store.countPendingCodeMatches('all'), 0);
 });
+
+test('Category keywords/phrases for locked QR motives: multi-word, accents, short-word boundary, longest wins, and auto-import', () => {
+  store.resetToBlank();
+
+  store.updateCategory('exp_super', { keywords: 'Hipermaxi, Fidalga, Compra Supermercado' });
+  store.updateCategory('exp_luz', { keywords: 'CRE, Pago Energía Eléctrica' });
+  store.updateCategory('exp_farmacia', { keywords: 'Farmacorp, Farmacia Chavez' });
+  store.updateCategory('inc_sueldo', { keywords: 'Planilla Haberes, Pago Sueldo' });
+
+  const csv = [
+    'Fecha,Glosa,Debito,Credito,Saldo',
+    '01/12/2026,PAGO QR HIPERMAXI LAS BRISAS,150.00,,850.00',
+    '02/12/2026,DEBITO QR PAGO ENERGIA ELECTRICA MES,90.00,,760.00',
+    '03/12/2026,PAGO SERVICIO CRE FACTURA 882,45.00,,715.00',
+    '04/12/2026,COMISION BANCO DE CREDITO,10.00,,705.00',
+    '05/12/2026,ABONO PLANILLA HABERES DICIEMBRE,,3000.00,3705.00',
+  ].join('\n');
+
+  const parsed = parseBankStatement({ text: csv, fileName: 'dic2026.csv' });
+  const pv = store.previewStatementImport(parsed);
+  // Hipermaxi, Pago Energia Electrica, CRE, Planilla Haberes = 4 auto-classified; BANCO DE CREDITO must NOT match CRE!
+  assert.equal(pv.autoClassifiedCount, 4);
+
+  const res = store.importStatement(parsed);
+  assert.equal(res.autoClassifiedCount, 4);
+
+  const txs = store.state.transactions;
+  const txHiper = txs.find((t) => t.glosa.includes('HIPERMAXI'));
+  const txEnergia = txs.find((t) => t.glosa.includes('ENERGIA'));
+  const txCre = txs.find((t) => t.glosa.includes('CRE FACTURA'));
+  const txCredito = txs.find((t) => t.glosa.includes('CREDITO'));
+  const txSueldo = txs.find((t) => t.glosa.includes('PLANILLA'));
+
+  assert.equal(txHiper.status, 'classified');
+  assert.equal(txHiper.categoryId, 'exp_super');
+  assert.equal(txHiper.autoCategorizedByKeyword, 'Hipermaxi');
+
+  assert.equal(txEnergia.status, 'classified');
+  assert.equal(txEnergia.categoryId, 'exp_luz');
+  assert.equal(txEnergia.autoCategorizedByKeyword, 'Pago Energía Eléctrica');
+
+  assert.equal(txCre.status, 'classified');
+  assert.equal(txCre.categoryId, 'exp_luz');
+  assert.equal(txCre.autoCategorizedByKeyword, 'CRE');
+
+  // Short keyword "CRE" must NOT false-match inside "CREDITO"
+  assert.equal(txCredito.status, 'pending');
+  assert.equal(txCredito.categoryId, null);
+
+  assert.equal(txSueldo.status, 'classified');
+  assert.equal(txSueldo.categoryId, 'inc_sueldo');
+  assert.equal(txSueldo.autoCategorizedByKeyword, 'Planilla Haberes');
+
+  // Learning a new keyword retroactively via addCategoryKeyword
+  store.addCategoryKeyword('exp_farmacia', 'BANCO DE CREDITO');
+  const applied = store.applyCategoryCodesToPending('all');
+  assert.equal(applied.matchedCount, 1);
+  assert.equal(txCredito.status, 'classified');
+  assert.equal(txCredito.categoryId, 'exp_farmacia');
+});
+
+test('Counterparty account rules: extract Bolivian account numbers, apply to pending, and auto-classify future statements', () => {
+  store.resetToBlank();
+
+  // Extraction handles hyphenated BCP/BG accounts, explicit CTA labels, plain digits, ignores dates and own account
+  assert.deepEqual(
+    extractCounterpartyAccount('ABONO CTA 701-51234567-3-89 CLIENTE MARIA', '201-99999999-3-00'),
+    { key: '70151234567389', display: '701-51234567-3-89' }
+  );
+  assert.deepEqual(
+    extractCounterpartyAccount('TRANSF TERCEROS 1051-1234567 30/12/2026'),
+    { key: '10511234567', display: '1051-1234567' }
+  );
+  assert.equal(
+    extractCounterpartyAccount('PAGO 30-12-2026 SIN CUENTA'),
+    null
+  );
+  assert.equal(
+    extractCounterpartyAccount('TRANSF CTA 201-99999999-3-00 PROPIA', '201-99999999-3-00'),
+    null
+  );
+
+  // Import first month with 2 pending transfers from same client account (one hyphenated, one plain digits)
+  const csv1 = [
+    'Fecha,Glosa,Debito,Credito,Saldo',
+    '01/12/2026,ABONO CTA 701-51234567-3-89 VENTA PEDIDO 1,,400.00,1400.00',
+    '05/12/2026,ABONO 70151234567389 PEDIDO 2,,350.00,1750.00',
+    '06/12/2026,ABONO CTA 1051-9988776 OTRO CLIENTE,,100.00,1850.00',
+  ].join('\n');
+  const p1 = parseBankStatement({ text: csv1, fileName: 'dic1.csv' });
+  const r1 = store.importStatement(p1);
+  assert.equal(r1.importedCount, 3);
+  assert.equal(r1.autoClassifiedCount, 0);
+
+  // User classifies first transfer as Ventas and checks "always assign this account"
+  const tx1 = store.state.transactions.find((t) => t.glosa.includes('PEDIDO 1'));
+  const tx2 = store.state.transactions.find((t) => t.glosa.includes('PEDIDO 2'));
+  const txOther = store.state.transactions.find((t) => t.glosa.includes('OTRO CLIENTE'));
+
+  store.classifyNormal(tx1.id, { categoryId: 'inc_ventas' });
+  store.setAccountRule({ accountNumber: '701-51234567-3-89', direction: 'credit', categoryId: 'inc_ventas' });
+  const applied = store.applyCategoryCodesToPending('all');
+
+  // Second pending transfer with same account (even without hyphens!) is auto-classified into Ventas
+  assert.equal(applied.matchedCount, 1);
+  assert.equal(tx2.status, 'classified');
+  assert.equal(tx2.categoryId, 'inc_ventas');
+  assert.equal(tx2.autoCategorizedByAccount, '701-51234567-3-89');
+  assert.equal(txOther.status, 'pending');
+
+  // Future statement automatically classifies any new transfer from that same account into Ventas
+  const csv2 = [
+    'Fecha,Glosa,Debito,Credito,Saldo',
+    '02/01/2027,ABONO CTA 701-51234567-3-89 SIN MOTIVO,,500.00,2350.00',
+    '03/01/2027,PAGO CTA 701-51234567-3-89 DEVOLUCION,50.00,,2300.00',
+  ].join('\n');
+  const p2 = parseBankStatement({ text: csv2, fileName: 'ene2027.csv' });
+  const r2 = store.importStatement(p2, { targetAccountId: r1.account.id });
+  assert.equal(r2.autoClassifiedCount, 1); // credit matched Ventas; debit ignored because rule is credit-only
+
+  const txFutureCredit = store.state.transactions.find((t) => t.glosa.includes('SIN MOTIVO'));
+  const txFutureDebit = store.state.transactions.find((t) => t.glosa.includes('DEVOLUCION'));
+  assert.equal(txFutureCredit.status, 'classified');
+  assert.equal(txFutureCredit.categoryId, 'inc_ventas');
+  assert.equal(txFutureCredit.autoCategorizedByAccount, '701-51234567-3-89');
+  assert.equal(txFutureDebit.status, 'pending');
+});
+
+
 

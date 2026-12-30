@@ -294,6 +294,180 @@ export function matchCategoryByCode(categories, glosa, direction = null) {
   return best;
 }
 
+function normalizeMatchText(raw) {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function normalizeCategoryKeywords(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/[,;\n]+/);
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const clean = String(item || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const norm = normalizeMatchText(clean);
+    if (norm.length < 2 || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function matchCategoryByKeyword(categories, glosa, direction = null) {
+  const normGlosa = normalizeMatchText(glosa);
+  if (!normGlosa || !Array.isArray(categories) || categories.length === 0) return null;
+
+  const expectedType = direction === 'credit' ? 'income' : direction === 'debit' ? 'expense' : null;
+  let best = null;
+
+  for (const cat of categories) {
+    if (cat.type === 'system') continue;
+    if (expectedType && cat.type !== expectedType) continue;
+    const keywords = Array.isArray(cat.keywords) ? cat.keywords : [];
+    for (const kw of keywords) {
+      const normKw = normalizeMatchText(kw);
+      if (normKw.length < 2) continue;
+      let matched = false;
+      if (normKw.length <= 3) {
+        const rx = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(normKw)}(?=$|[^a-z0-9])`);
+        matched = rx.test(normGlosa);
+      } else {
+        matched = normGlosa.includes(normKw);
+      }
+      if (matched && (!best || normKw.length > best.normLen)) {
+        best = { category: cat, keyword: kw, matchedBy: 'keyword', normLen: normKw.length };
+      }
+    }
+  }
+
+  return best ? { category: best.category, keyword: best.keyword, matchedBy: 'keyword' } : null;
+}
+
+export function normalizeAccountRuleKey(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length >= 6 && digits.length <= 20 ? digits : '';
+}
+
+function isDateLikeToken(rawToken, digits) {
+  const t = String(rawToken || '').trim();
+  if (/^\d{2}[\/\-]\d{2}[\/\-]\d{4}$/.test(t) || /^\d{4}[\/\-]\d{2}[\/\-]\d{2}$/.test(t)) return true;
+  if (digits.length === 8) {
+    const d1 = Number(digits.slice(0, 2));
+    const m1 = Number(digits.slice(2, 4));
+    const y1 = Number(digits.slice(4, 8));
+    if (d1 >= 1 && d1 <= 31 && m1 >= 1 && m1 <= 12 && y1 >= 1990 && y1 <= 2099) return true;
+    const y2 = Number(digits.slice(0, 4));
+    const m2 = Number(digits.slice(4, 6));
+    const d2 = Number(digits.slice(6, 8));
+    if (y2 >= 1990 && y2 <= 2099 && m2 >= 1 && m2 <= 12 && d2 >= 1 && d2 <= 31) return true;
+  }
+  return false;
+}
+
+export function extractCounterpartyAccount(glosa, ownAccountNumber = '') {
+  const raw = String(glosa || '');
+  if (!raw.trim()) return null;
+  const ownDigits = normalizeAccountRuleKey(ownAccountNumber);
+
+  const accept = (token) => {
+    const display = String(token || '').replace(/\s+/g, '').replace(/^-+|-+$/g, '');
+    const key = normalizeAccountRuleKey(display);
+    if (!key) return null;
+    if (ownDigits && key === ownDigits) return null;
+    if (isDateLikeToken(display, key)) return null;
+    return { key, display };
+  };
+
+  // Priority 1: explicit account label (CTA / CUENTA / C/A / NRO CTA)
+  const explicitRx = /(?:NRO\.?\s*(?:DE\s*)?)?(?:CTA\.?|CUENTA|C\/A|CAJA\s*AHORRO)\s*(?:ORIG\.?|DEST\.?|DE|A)?\s*[:#№\-]?\s*([0-9][0-9\-]{5,24}[0-9])/gi;
+  let m;
+  while ((m = explicitRx.exec(raw)) !== null) {
+    const res = accept(m[1]);
+    if (res) return res;
+  }
+
+  // Priority 2: hyphenated Bolivian account number (e.g. 701-51234567-3-89, 1051-1234567, 1-0000012345678)
+  const hyphenRx = /(?<![\d-])(\d{1,5}(?:-\d{1,12}){1,3})(?![\d-])/g;
+  while ((m = hyphenRx.exec(raw)) !== null) {
+    const digits = m[1].replace(/\D/g, '');
+    if (digits.length < 7) continue;
+    const res = accept(m[1]);
+    if (res) return res;
+  }
+
+  // Priority 3: standalone long digit run (8-20 digits)
+  const plainRx = /(?<![\d-])(\d{8,20})(?![\d-])/g;
+  while ((m = plainRx.exec(raw)) !== null) {
+    const res = accept(m[1]);
+    if (res) return res;
+  }
+
+  return null;
+}
+
+export function matchCategoryByAccountRule(categories, accountRules, glosa, direction = null, ownAccountNumber = '') {
+  if (!Array.isArray(accountRules) || accountRules.length === 0 || !String(glosa || '').trim()) return null;
+  const expectedDir = direction === 'credit' ? 'credit' : direction === 'debit' ? 'debit' : null;
+  const relevant = accountRules.filter((r) => r && r.accountKey && r.categoryId && (!expectedDir || r.direction === expectedDir));
+  if (!relevant.length) return null;
+
+  const extracted = extractCounterpartyAccount(glosa, ownAccountNumber);
+  if (extracted) {
+    const exact = relevant.find((r) => r.accountKey === extracted.key);
+    if (exact) {
+      const cat = getCategoryById(categories, exact.categoryId);
+      if (cat && cat.type !== 'system') {
+        return { category: cat, accountKey: exact.accountKey, accountDisplay: exact.accountDisplay || extracted.display, matchedBy: 'account' };
+      }
+    }
+  }
+
+  // Fallback: check if any saved accountKey appears in glosa (ignoring hyphens/spaces between digits)
+  const compactDigitsTokens = String(glosa || '')
+    .replace(/(\d)[\-\s]+(?=\d)/g, '$1')
+    .match(/\d{6,20}/g) || [];
+  if (compactDigitsTokens.length) {
+    const ownDigits = normalizeAccountRuleKey(ownAccountNumber);
+    const tokenSet = new Set(compactDigitsTokens.filter((d) => !ownDigits || d !== ownDigits));
+    for (const rule of relevant) {
+      if (tokenSet.has(rule.accountKey)) {
+        const cat = getCategoryById(categories, rule.categoryId);
+        if (cat && cat.type !== 'system') {
+          return { category: cat, accountKey: rule.accountKey, accountDisplay: rule.accountDisplay || rule.accountKey, matchedBy: 'account' };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
+export function matchCategoryAuto(categories, glosa, direction = null, { accountRules = [], ownAccountNumber = '' } = {}) {
+  const byCode = matchCategoryByCode(categories, glosa, direction);
+  if (byCode) {
+    return { category: byCode.category, code: byCode.code, keyword: null, account: null, matchedBy: 'code', label: byCode.code };
+  }
+  const byAcc = matchCategoryByAccountRule(categories, accountRules, glosa, direction, ownAccountNumber);
+  if (byAcc) {
+    return { category: byAcc.category, code: null, keyword: null, account: byAcc.accountDisplay, matchedBy: 'account', label: byAcc.accountDisplay };
+  }
+  const byKw = matchCategoryByKeyword(categories, glosa, direction);
+  if (byKw) {
+    return { category: byKw.category, code: null, keyword: byKw.keyword, account: null, matchedBy: 'keyword', label: byKw.keyword };
+  }
+  return null;
+}
+
 export function flattenCategoryOptions(categories, { types = ['expense', 'income', 'system'], excludeIds = [] } = {}) {
   const exclude = new Set(excludeIds);
   const filtered = categories.filter((c) => types.includes(c.type) && !exclude.has(c.id));
