@@ -158,7 +158,7 @@ export function renderInboxView(container, ctx) {
       badgeHtml = '<span class="fin-chip fin-chip-neutral">Ajuste</span>';
     } else {
       const autoTag = tx.autoCategorizedByCode
-        ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>`
+        ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ ${tx.autoCategorizedByQuickCode ? '🏷️ ' : ''}${escapeHtml(tx.autoCategorizedByCode)}</span>`
         : tx.autoCategorizedByAccount
           ? `<span class="fin-chip fin-chip-brass fin-mono">⚡ Cta. ${escapeHtml(tx.autoCategorizedByAccount)}</span>`
           : tx.autoCategorizedByKeyword

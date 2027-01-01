@@ -17,7 +17,8 @@ globalThis.localStorage = {
 };
 
 const { parseBankStatement, parseStatementNumber, parseStatementDate } = await import('../finanzas/parser.js');
-const { getFullCategoryCode, matchCategoryByCode, extractCounterpartyAccount } = await import('../finanzas/models.js');
+const { getFullCategoryCode, matchCategoryByCode, matchCategoryByExactCode, matchQuickCodeForTransaction, extractCounterpartyAccount } = await import('../finanzas/models.js');
+const { decodeQuickCodesPayload } = await import('../finanzas/android-codes.js');
 const { store, SCHEMA_VERSION, STORAGE_KEY } = await import('../finanzas/store.js');
 
 function mkLine(y, items) {
@@ -514,5 +515,116 @@ test('Counterparty account rules: extract Bolivian account numbers, apply to pen
   assert.equal(txFutureDebit.status, 'pending');
 });
 
+test('decodeQuickCodesPayload decodes Base64URL payloads from Android', () => {
+  const payload = {
+    v: 1,
+    enabled: true,
+    ts: 1798800000000,
+    totalPending: 2,
+    remaining: 0,
+    items: [
+      { id: 'qc_1', code: 'AL', at: 1798800000000 },
+      { id: 'qc_2', code: 'ASU', at: 1798800060000 },
+    ],
+  };
+  const b64url = Buffer.from(JSON.stringify(payload), 'utf8')
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  const decoded = decodeQuickCodesPayload(b64url);
+  assert.equal(decoded.enabled, true);
+  assert.equal(decoded.totalPending, 2);
+  assert.equal(decoded.remaining, 0);
+  assert.equal(decoded.items.length, 2);
+  assert.equal(decoded.items[0].code, 'AL');
+  assert.equal(decoded.items[1].code, 'ASU');
+});
 
+test('matchQuickCodeForTransaction prefers code entered after payment, allows small skew, skips midnight, and avoids reuse', () => {
+  const txTime = Date.parse('2026-12-20T14:20:00-04:00');
+  const codes = [
+    { id: 'qc_before', code: 'TR', at: txTime - 2 * 60000, matchedTxId: null },
+    { id: 'qc_after', code: 'ASU', at: txTime + 4 * 60000, matchedTxId: null },
+    { id: 'qc_used', code: 'TR', at: txTime + 1 * 60000, matchedTxId: 'tx_old' },
+  ];
+  // Prefers positive delta (+4 min) over negative delta (-2 min) and skips already matched code
+  assert.equal(matchQuickCodeForTransaction(codes, { date: '2026-12-20T14:20:00-04:00' })?.id, 'qc_after');
+  // Allows small negative clock skew when no post-payment code exists
+  codes[1].matchedTxId = 'tx_1';
+  assert.equal(matchQuickCodeForTransaction(codes, { date: '2026-12-20T14:20:00-04:00' })?.id, 'qc_before');
+  // Skips statements without real time (00:00:00)
+  assert.equal(matchQuickCodeForTransaction(codes, { date: '2026-12-20T00:00:00-04:00' }), null);
+  // Outside window -> null
+  assert.equal(matchQuickCodeForTransaction(codes, { date: '2026-12-20T18:00:00-04:00' }), null);
+});
 
+test('receiveQuickCodes deduplicates, classifies pending statement rows, and overrides glosa on future PDF/CSV imports', () => {
+  store.resetToBlank();
+  store.updateCategory('exp_alimentacion', { code: 'A' });
+  store.updateCategory('exp_super', { code: 'SU', keywords: ['hipermaxi'] });
+  store.updateCategory('exp_almuerzos', { code: 'LM', keywords: ['almuerzo'] });
+
+  assert.equal(matchCategoryByExactCode(store.state.categories, 'alm', 'debit')?.category.id, 'exp_almuerzos');
+  assert.equal(matchCategoryByExactCode(store.state.categories, 'asu', 'debit')?.category.id, 'exp_super');
+  assert.equal(matchCategoryByExactCode(store.state.categories, 'asu', 'credit'), null);
+
+  // Case 1: Statement imported BEFORE quick codes arrive (no usable glosa)
+  const csv1 = [
+    'Fecha,Hora,Glosa,Debito,Credito,Saldo',
+    '20/12/2026,12:30:00,PAGO QR JUAN PEREZ,45.00,,955.00',
+  ].join('\n');
+  const p1 = parseBankStatement({ text: csv1, fileName: 'dic_t1.csv' });
+  const r1 = store.importStatement(p1);
+  assert.equal(r1.importedCount, 1);
+  assert.equal(r1.autoClassifiedCount, 0);
+
+  const tx1Time = Date.parse('2026-12-20T12:30:00-04:00');
+  const rec = store.receiveQuickCodes({
+    v: 1,
+    remaining: 0,
+    items: [{ id: 'qc_100', code: 'ALM', at: tx1Time + 2 * 60000 }],
+  });
+  assert.equal(rec.addedCount, 1);
+  assert.equal(rec.matchedCount, 1);
+
+  const tx1 = store.state.transactions[0];
+  assert.equal(tx1.status, 'classified');
+  assert.equal(tx1.categoryId, 'exp_almuerzos');
+  assert.equal(tx1.autoCategorizedByCode, 'ALM');
+  assert.equal(tx1.autoCategorizedByQuickCode, true);
+
+  // Re-sending same ID deduplicates strictly
+  const dup = store.receiveQuickCodes({
+    v: 1,
+    remaining: 0,
+    items: [{ id: 'qc_100', code: 'ALM', at: tx1Time + 2 * 60000 }],
+  });
+  assert.equal(dup.addedCount, 0);
+  assert.equal(dup.duplicateCount, 1);
+
+  // Case 2: Quick code entered BEFORE voucher upload overrides misleading glosa keyword
+  const tx2Time = Date.parse('2026-12-21T19:15:00-04:00');
+  const rec2 = store.receiveQuickCodes({
+    v: 1,
+    remaining: 0,
+    items: [{ id: 'qc_101', code: 'ALM', at: tx2Time + 3 * 60000 }],
+  });
+  assert.equal(rec2.addedCount, 1);
+  assert.equal(rec2.matchedCount, 0);
+
+  const csv2 = [
+    'Fecha,Hora,Glosa,Debito,Credito,Saldo',
+    '21/12/2026,19:15:00,PAGO QR HIPERMAXI MOTIVO FIJO,60.00,,895.00',
+  ].join('\n');
+  const p2 = parseBankStatement({ text: csv2, fileName: 'dic_t2.csv' });
+  const r2 = store.importStatement(p2, { targetAccountId: r1.account.id });
+  assert.equal(r2.autoClassifiedCount, 1);
+
+  const tx2 = store.state.transactions.find((t) => t.amount === 60);
+  assert.equal(tx2.status, 'classified');
+  assert.equal(tx2.categoryId, 'exp_almuerzos'); // quick code ALM overrides glosa keyword "hipermaxi"
+  assert.equal(tx2.autoCategorizedByCode, 'ALM');
+  assert.equal(tx2.autoCategorizedByQuickCode, true);
+  assert.equal(store.state.quickCodes.find((q) => q.id === 'qc_101').matchedTxId, tx2.id);
+});

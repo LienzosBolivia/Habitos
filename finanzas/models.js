@@ -294,6 +294,57 @@ export function matchCategoryByCode(categories, glosa, direction = null) {
   return best;
 }
 
+export function matchCategoryByExactCode(categories, rawCode, direction = null) {
+  const code = normalizeCategoryCode(rawCode, 3);
+  if (code.length < 2 || code.length > 3 || !Array.isArray(categories) || categories.length === 0) {
+    return null;
+  }
+  const expectedType = direction === 'credit' ? 'income' : direction === 'debit' ? 'expense' : null;
+  for (const cat of categories) {
+    if (cat.type === 'system') continue;
+    if (expectedType && cat.type !== expectedType) continue;
+    if (getFullCategoryCode(categories, cat.id) === code) {
+      return { category: cat, code };
+    }
+  }
+  return null;
+}
+
+export function matchQuickCodeForTransaction(quickCodes, tx, { maxAfterMinutes = 45, maxBeforeMinutes = 5 } = {}) {
+  if (!Array.isArray(quickCodes) || !quickCodes.length || !tx || !tx.date) return null;
+  // Si el extracto no trae hora real (queda a medianoche exacta), no se cruza por hora
+  const dateStr = String(tx.date);
+  if (/T00:00:00(?:Z|[+-]\d{2}:\d{2})?$/.test(dateStr)) return null;
+  const txMs = Date.parse(dateStr);
+  if (!Number.isFinite(txMs)) return null;
+
+  const afterMs = Math.max(1, Number(maxAfterMinutes) || 45) * 60000;
+  const beforeMs = Math.max(0, Number(maxBeforeMinutes) || 5) * 60000;
+
+  let best = null;
+  let bestDelta = Infinity;
+  let bestIsAfter = false;
+
+  for (const qc of quickCodes) {
+    if (!qc || qc.matchedTxId) continue;
+    const qcMs = Number(qc.at);
+    if (!Number.isFinite(qcMs)) continue;
+    const delta = qcMs - txMs;
+    if (delta < -beforeMs || delta > afterMs) continue;
+    const isAfter = delta >= 0;
+    const absDelta = Math.abs(delta);
+    const better = !best
+      || (isAfter && !bestIsAfter)
+      || (isAfter === bestIsAfter && absDelta < bestDelta);
+    if (better) {
+      best = qc;
+      bestDelta = absDelta;
+      bestIsAfter = isAfter;
+    }
+  }
+  return best;
+}
+
 function normalizeMatchText(raw) {
   return String(raw || '')
     .normalize('NFD')

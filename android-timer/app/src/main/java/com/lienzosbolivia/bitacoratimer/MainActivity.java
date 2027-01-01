@@ -49,6 +49,26 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
 
         String op = u == null ? "status" : u.getQueryParameter("op");
+        if (u != null && "bitacora-alarm".equals(scheme) && "codes".equals(host)) {
+            if ("sync".equals(op)) {
+                String ackParam = u.getQueryParameter("ack");
+                if (ackParam != null && !ackParam.trim().isEmpty()) {
+                    QuickCodeStore.acknowledgeIds(this, Arrays.asList(ackParam.split(",")));
+                }
+                QuickCodeNotification.refresh(this);
+                handled = true;
+                back("fin-codes=" + QuickCodeStore.buildSyncPayload(this, 60));
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                askedNotifications = true;
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 20);
+            } else {
+                QuickCodeStore.setEnabled(this, true);
+                QuickCodeNotification.refresh(this);
+            }
+        }
+
         try {
             if (u != null && "bitacora-alarm".equals(scheme) && "timer".equals(host)) {
                 id = u.getQueryParameter("id");
@@ -74,7 +94,7 @@ public final class MainActivity extends Activity {
 
         if ("batch".equals(op) && batchItemsParam != null && !batchItemsParam.trim().isEmpty()) {
             message.setText("Activando alarmas estrictas…");
-        } else if (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400 || "status".equals(op)) {
+        } else if (!TimerRequest.validId(id) || seconds < 0 || seconds > 86400 || "status".equals(op) || "setup".equals(op)) {
             handled = true;
             message.setText("Temporizadores");
             for (JSONObject v : NativeAlarms.all(this)) {
@@ -101,6 +121,7 @@ public final class MainActivity extends Activity {
                     box.addView(cancel);
                 }
             }
+            addQuickCodeSection(box);
         } else {
             message.setText("Activando «" + label + "»…");
         }
@@ -115,6 +136,61 @@ public final class MainActivity extends Activity {
         box.addView(backBtn);
 
         if (!handled) activate();
+    }
+
+    private void addQuickCodeSection(LinearLayout box) {
+        QuickCodeNotification.refresh(this);
+        TextView heading = new TextView(this);
+        heading.setText("Etiqueta rápida de pagos (Finanzas)");
+        heading.setTextSize(17);
+        heading.setPadding(0, 36, 0, 8);
+        box.addView(heading);
+
+        boolean enabled = QuickCodeStore.isEnabled(this);
+        List<JSONObject> pending = QuickCodeStore.pending(this);
+        TextView status = new TextView(this);
+        status.setText((enabled ? "Barra fija: activa" : "Barra fija: oculta") + " · " + pending.size() + " código(s) pendiente(s)");
+        box.addView(status);
+
+        Button showBtn = new Button(this);
+        showBtn.setText("Activar / mostrar barra fija");
+        showBtn.setOnClickListener(v -> {
+            QuickCodeStore.setEnabled(this, true);
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 20);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 24 && !getSystemService(NotificationManager.class).areNotificationsEnabled()) {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                return;
+            }
+            QuickCodeNotification.refresh(this);
+            status.setText("Barra fija: activa · " + QuickCodeStore.pendingCount(this) + " código(s) pendiente(s)");
+        });
+        box.addView(showBtn);
+
+        Button hideBtn = new Button(this);
+        hideBtn.setText("Ocultar barra fija");
+        hideBtn.setOnClickListener(v -> {
+            QuickCodeStore.setEnabled(this, false);
+            QuickCodeNotification.cancel(this);
+            status.setText("Barra fija: oculta · " + QuickCodeStore.pendingCount(this) + " código(s) pendiente(s)");
+        });
+        box.addView(hideBtn);
+
+        Button sendBtn = new Button(this);
+        sendBtn.setText("Enviar códigos a Bitácora (" + pending.size() + ")");
+        sendBtn.setOnClickListener(v -> back("fin-codes=" + QuickCodeStore.buildSyncPayload(this, 60)));
+        box.addView(sendBtn);
+
+        int start = Math.max(0, pending.size() - 5);
+        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("dd/MM HH:mm", Locale.getDefault());
+        for (int idx = pending.size() - 1; idx >= start; idx--) {
+            JSONObject qc = pending.get(idx);
+            TextView row = new TextView(this);
+            row.setText("• " + qc.optString("code") + " · " + fmt.format(new Date(qc.optLong("at"))));
+            box.addView(row);
+        }
     }
 
     private void activate() {
@@ -139,6 +215,7 @@ public final class MainActivity extends Activity {
         }
         try {
             NativeAlarms.channel(this);
+            QuickCodeNotification.refresh(this);
             if (isBatch) {
                 byte[] decoded = android.util.Base64.decode(batchItemsParam, android.util.Base64.URL_SAFE | android.util.Base64.NO_WRAP | android.util.Base64.NO_PADDING);
                 JSONArray items = new JSONArray(new String(decoded, java.nio.charset.StandardCharsets.UTF_8));
@@ -191,7 +268,10 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
-        if (requestCode == 20 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) activate();
+        if (requestCode == 20 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            QuickCodeNotification.refresh(this);
+            activate();
+        }
     }
 
     private void back(String hash) {

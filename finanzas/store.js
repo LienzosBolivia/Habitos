@@ -20,6 +20,8 @@ import {
   getDescendantIds,
   getFullCategoryCode,
   matchCategoryAuto,
+  matchCategoryByExactCode,
+  matchQuickCodeForTransaction,
   normalizeAccountRuleKey,
   normalizeCategoryCode,
   normalizeCategoryKeywords,
@@ -42,12 +44,15 @@ export function createBlankState() {
       keywords: normalizeCategoryKeywords(c.keywords),
     })),
     accountRules: [],
+    quickCodes: [],
+    quickCodeAckIds: [],
     statements: [],
     transactions: [],
     settings: {
       exchangeRate: DEFAULT_EXCHANGE_RATE,
       lastDriveSyncAt: null,
       autoSyncDrive: true,
+      quickCodeWindowMin: 45,
     },
   };
 }
@@ -93,6 +98,21 @@ function sanitizeLoadedState(parsed) {
         }))
         .filter((r) => r.accountKey && r.categoryId)
       : [],
+    quickCodes: Array.isArray(parsed.quickCodes)
+      ? parsed.quickCodes
+        .map((qc) => ({
+          id: String(qc.id || generateId('qc')),
+          code: normalizeCategoryCode(qc.code, 3),
+          at: Number(qc.at) || 0,
+          matchedTxId: qc.matchedTxId || null,
+          createdAt: qc.createdAt || new Date().toISOString(),
+        }))
+        .filter((qc) => qc.id && qc.code.length >= 2 && qc.code.length <= 3 && Number.isFinite(qc.at) && qc.at > 0)
+        .sort((a, b) => a.at - b.at)
+      : [],
+    quickCodeAckIds: Array.isArray(parsed.quickCodeAckIds)
+      ? parsed.quickCodeAckIds.map((id) => String(id || '').trim()).filter(Boolean).slice(-500)
+      : [],
     statements: Array.isArray(parsed.statements) ? parsed.statements.map((s) => ({ ...s })) : [],
     transactions: Array.isArray(parsed.transactions) ? parsed.transactions.map((t) => ({
       ...t,
@@ -104,6 +124,7 @@ function sanitizeLoadedState(parsed) {
       exchangeRate: DEFAULT_EXCHANGE_RATE,
       lastDriveSyncAt: null,
       autoSyncDrive: true,
+      quickCodeWindowMin: 45,
       ...(parsed.settings || {}),
     },
   };
@@ -258,13 +279,22 @@ class FinanceStore {
       : null;
 
     const ownAccNum = parsed.accountNumber || matchedAccount?.accountNumber || '';
+    const windowMin = Math.max(1, Number(this.state.settings.quickCodeWindowMin) || 45);
+    const previewCodes = (this.state.quickCodes || [])
+      .filter((qc) => qc && !qc.matchedTxId)
+      .map((qc) => ({ ...qc }));
     for (const tx of parsed.transactions) {
       if (existingFingerprints && tx.fingerprint && existingFingerprints.has(tx.fingerprint)) {
         duplicateCount += 1;
       } else {
         newCount += 1;
         const direction = tx.direction === 'credit' ? 'credit' : 'debit';
-        if (matchCategoryAuto(this.state.categories, tx.glosa, direction, { accountRules: this.state.accountRules, ownAccountNumber: ownAccNum })) {
+        const qcHit = matchQuickCodeForTransaction(previewCodes, tx, { maxAfterMinutes: windowMin });
+        const qcCat = qcHit ? matchCategoryByExactCode(this.state.categories, qcHit.code, direction) : null;
+        if (qcHit && qcCat) {
+          qcHit.matchedTxId = '__preview__';
+          autoClassifiedCount += 1;
+        } else if (matchCategoryAuto(this.state.categories, tx.glosa, direction, { accountRules: this.state.accountRules, ownAccountNumber: ownAccNum })) {
           autoClassifiedCount += 1;
         }
       }
@@ -340,6 +370,8 @@ class FinanceStore {
     let duplicateCount = 0;
     let autoClassifiedCount = 0;
     const nowIso = new Date().toISOString();
+    const windowMin = Math.max(1, Number(this.state.settings.quickCodeWindowMin) || 45);
+    const quickCodes = Array.isArray(this.state.quickCodes) ? this.state.quickCodes : [];
 
     for (const row of parsed.transactions) {
       const fp = row.fingerprint || '';
@@ -357,14 +389,29 @@ class FinanceStore {
 
       const direction = row.direction === 'credit' ? 'credit' : 'debit';
       const glosa = String(row.glosa || 'Movimiento bancario').trim();
-      const autoMatch = matchCategoryAuto(this.state.categories, glosa, direction, {
+      const txId = generateId('tx');
+
+      // Prioridad 1: código rápido de 2-3 letras ingresado tras pagar (enlace por hora)
+      let qcMatch = null;
+      let qcCatMatch = null;
+      const candidateQc = matchQuickCodeForTransaction(quickCodes, row, { maxAfterMinutes: windowMin });
+      if (candidateQc) {
+        const catHit = matchCategoryByExactCode(this.state.categories, candidateQc.code, direction);
+        if (catHit) {
+          qcMatch = candidateQc;
+          qcCatMatch = catHit;
+          qcMatch.matchedTxId = txId;
+        }
+      }
+
+      const autoMatch = qcCatMatch ? null : matchCategoryAuto(this.state.categories, glosa, direction, {
         accountRules: this.state.accountRules,
         ownAccountNumber: account.accountNumber || parsed.accountNumber || '',
       });
-      if (autoMatch) autoClassifiedCount += 1;
+      if (qcCatMatch || autoMatch) autoClassifiedCount += 1;
 
       const tx = {
-        id: generateId('tx'),
+        id: txId,
         accountId: account.id,
         bankName: parsed.bankName || account.bankName,
         date: row.date,
@@ -378,10 +425,12 @@ class FinanceStore {
         location: String(row.location || '').trim(),
         txRef: String(row.txRef || '').trim(),
         note: '',
-        status: autoMatch ? 'classified' : 'pending',
+        status: (qcCatMatch || autoMatch) ? 'classified' : 'pending',
         kind: 'normal',
-        categoryId: autoMatch ? autoMatch.category.id : null,
-        autoCategorizedByCode: autoMatch ? (autoMatch.code || null) : null,
+        categoryId: qcCatMatch ? qcCatMatch.category.id : (autoMatch ? autoMatch.category.id : null),
+        autoCategorizedByCode: qcCatMatch ? qcCatMatch.code : (autoMatch ? (autoMatch.code || null) : null),
+        autoCategorizedByQuickCode: Boolean(qcCatMatch),
+        quickCodeId: qcMatch ? qcMatch.id : null,
         autoCategorizedByKeyword: autoMatch ? (autoMatch.keyword || null) : null,
         autoCategorizedByAccount: autoMatch ? (autoMatch.account || null) : null,
         splits: null,
@@ -1135,11 +1184,133 @@ class FinanceStore {
     return false;
   }
 
+  receiveQuickCodes(payload) {
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Paquete de códigos inválido.');
+    }
+    if (!Array.isArray(this.state.quickCodes)) this.state.quickCodes = [];
+    if (!Array.isArray(this.state.quickCodeAckIds)) this.state.quickCodeAckIds = [];
+    const seenIds = new Set(this.state.quickCodes.map((q) => q.id));
+    const ackSet = new Set(this.state.quickCodeAckIds);
+
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    let addedCount = 0;
+    let duplicateCount = 0;
+    for (const raw of items) {
+      const id = String(raw?.id || '').trim();
+      const code = normalizeCategoryCode(raw?.code, 3);
+      const at = Number(raw?.at);
+      if (!id || code.length < 2 || code.length > 3 || !Number.isFinite(at) || at <= 0) continue;
+      if (!ackSet.has(id)) {
+        this.state.quickCodeAckIds.push(id);
+        ackSet.add(id);
+      }
+      if (seenIds.has(id)) {
+        duplicateCount += 1;
+        continue;
+      }
+      this.state.quickCodes.push({
+        id,
+        code,
+        at,
+        matchedTxId: null,
+        createdAt: new Date().toISOString(),
+      });
+      seenIds.add(id);
+      addedCount += 1;
+    }
+    if (this.state.quickCodeAckIds.length > 500) {
+      this.state.quickCodeAckIds = this.state.quickCodeAckIds.slice(-500);
+    }
+    this.state.quickCodes.sort((a, b) => a.at - b.at);
+    const { matchedCount } = this.applyQuickCodesToPending('all', { silent: true });
+    this.notify();
+    return {
+      addedCount,
+      duplicateCount,
+      matchedCount,
+      remainingOnPhone: Math.max(0, Number(payload.remaining) || 0),
+    };
+  }
+
+  addManualQuickCode(rawCode, atMs = Date.now()) {
+    const code = normalizeCategoryCode(rawCode, 3);
+    if (code.length < 2 || code.length > 3) {
+      throw new Error('Escribe un código de 2 o 3 letras (ej. AL o ASU).');
+    }
+    if (!Array.isArray(this.state.quickCodes)) this.state.quickCodes = [];
+    const qc = {
+      id: generateId('qc'),
+      code,
+      at: Number(atMs) || Date.now(),
+      matchedTxId: null,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.quickCodes.push(qc);
+    this.state.quickCodes.sort((a, b) => a.at - b.at);
+    this.applyQuickCodesToPending('all', { silent: true });
+    this.notify();
+    return qc;
+  }
+
+  deleteQuickCode(id) {
+    if (!Array.isArray(this.state.quickCodes)) return false;
+    const before = this.state.quickCodes.length;
+    this.state.quickCodes = this.state.quickCodes.filter((q) => q.id !== id);
+    if (this.state.quickCodes.length !== before) {
+      this.notify();
+      return true;
+    }
+    return false;
+  }
+
+  applyQuickCodesToPending(accountId = 'all', { silent = false } = {}) {
+    const quickCodes = Array.isArray(this.state.quickCodes) ? this.state.quickCodes : [];
+    const pending = (accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId))
+      .filter((tx) => tx.status === 'pending')
+      .slice()
+      .sort((a, b) => Date.parse(a.date || '') - Date.parse(b.date || ''));
+    const windowMin = Math.max(1, Number(this.state.settings.quickCodeWindowMin) || 45);
+    let matchedCount = 0;
+
+    for (const tx of pending) {
+      const candidateQc = matchQuickCodeForTransaction(quickCodes, tx, { maxAfterMinutes: windowMin });
+      if (!candidateQc) continue;
+      const catHit = matchCategoryByExactCode(this.state.categories, candidateQc.code, tx.direction);
+      if (!catHit) continue;
+      tx.status = 'classified';
+      tx.kind = 'normal';
+      tx.categoryId = catHit.category.id;
+      tx.autoCategorizedByCode = catHit.code;
+      tx.autoCategorizedByQuickCode = true;
+      tx.quickCodeId = candidateQc.id;
+      tx.autoCategorizedByKeyword = null;
+      tx.autoCategorizedByAccount = null;
+      tx.splits = null;
+      candidateQc.matchedTxId = tx.id;
+      matchedCount += 1;
+    }
+    const unmatchedCodesCount = quickCodes.filter((q) => !q.matchedTxId).length;
+    if (matchedCount > 0 && !silent) this.notify();
+    return { matchedCount, unmatchedCodesCount };
+  }
+
   countPendingCodeMatches(accountId = 'active') {
     const txs = accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId);
+    const windowMin = Math.max(1, Number(this.state.settings.quickCodeWindowMin) || 45);
+    const previewCodes = (this.state.quickCodes || [])
+      .filter((qc) => qc && !qc.matchedTxId)
+      .map((qc) => ({ ...qc }));
     let count = 0;
     for (const tx of txs) {
       if (tx.status !== 'pending') continue;
+      const qcHit = matchQuickCodeForTransaction(previewCodes, tx, { maxAfterMinutes: windowMin });
+      const qcCat = qcHit ? matchCategoryByExactCode(this.state.categories, qcHit.code, tx.direction) : null;
+      if (qcHit && qcCat) {
+        qcHit.matchedTxId = '__preview__';
+        count += 1;
+        continue;
+      }
       const acc = this.getAccountById(tx.accountId);
       if (matchCategoryAuto(this.state.categories, tx.glosa, tx.direction, {
         accountRules: this.state.accountRules,
@@ -1153,11 +1324,11 @@ class FinanceStore {
 
   applyCategoryCodesToPending(accountId = 'all') {
     const txs = accountId === 'all' ? this.state.transactions : this.getTransactionsForAccount(accountId);
-    let matchedCount = 0;
-    let totalPending = 0;
+    const totalPending = txs.filter((tx) => tx.status === 'pending').length;
+    const qcRes = this.applyQuickCodesToPending(accountId, { silent: true });
+    let matchedCount = qcRes.matchedCount;
     for (const tx of txs) {
       if (tx.status !== 'pending') continue;
-      totalPending += 1;
       const acc = this.getAccountById(tx.accountId);
       const match = matchCategoryAuto(this.state.categories, tx.glosa, tx.direction, {
         accountRules: this.state.accountRules,
@@ -1168,6 +1339,8 @@ class FinanceStore {
         tx.kind = 'normal';
         tx.categoryId = match.category.id;
         tx.autoCategorizedByCode = match.code || null;
+        tx.autoCategorizedByQuickCode = false;
+        tx.quickCodeId = null;
         tx.autoCategorizedByKeyword = match.keyword || null;
         tx.autoCategorizedByAccount = match.account || null;
         tx.splits = null;

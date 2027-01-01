@@ -5427,8 +5427,18 @@ function defaultState(){
   }
   function handleNativeReturn(){
     if(!dataReady)return;
-    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled'),batchAck=hash.get('alarm-batch-ack');
-    if(id||cancel||batchAck){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    var hash=new URLSearchParams(location.hash.slice(1)),id=hash.get('alarm-ack'),cancel=hash.get('alarm-cancelled'),batchAck=hash.get('alarm-batch-ack'),finCodes=hash.get('fin-codes');
+    if(id||cancel||batchAck||finCodes){var clean=new URL(location.href);clean.hash='';history.replaceState(null,'',clean.href);}
+    if(finCodes){
+      activeTab='finanzas';
+      if(window.BitacoraFinanzas&&typeof window.BitacoraFinanzas.receiveQuickCodes==='function'){
+        window.BitacoraFinanzas.receiveQuickCodes(finCodes);
+      }else{
+        window.__pendingFinCodesPayload=finCodes;
+      }
+      render();
+      window.scrollTo(0,0);
+    }
     if(batchAck)handleNativeBatchAck(batchAck);
     if(id&&nativeWaiting())receiveNativeAck(id,Number(hash.get('started')),Number(hash.get('ends')));
     else if(id&&nativeTimerData.sent[id]){
@@ -5466,7 +5476,7 @@ function defaultState(){
       var retry=document.createElement('button');retry.className='btn-secondary';retry.textContent=nativeRequest.ack?'Guardar':'Reintentar apertura';retry.dataset.action='native-dispatch';box.appendChild(retry);
     }
     var cancel=document.createElement('button');cancel.className='btn-secondary';cancel.textContent='Cancelar';cancel.dataset.action='native-cancel-request';box.appendChild(cancel);
-    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.4.0/bitacora-alarmas-2.4.0.apk';install.download='bitacora-alarmas-2.4.0.apk';install.textContent='⬇ Descargar app Android (v2.4.0)';box.appendChild(install);
+    var install=document.createElement('a');install.className='btn-secondary';install.href='https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.5.0/bitacora-alarmas-2.5.0.apk';install.download='bitacora-alarmas-2.5.0.apk';install.textContent='⬇ Descargar app Android (v2.5.0)';box.appendChild(install);
   }
   function addIndependentTimer(){
     if(emergencyActive()){showToast("Reactiva el sistema para añadir temporizadores.");return;}
@@ -7754,7 +7764,7 @@ function defaultState(){
       '<section class="block alarm-block">' +
         '<div class="alarm-block-head">' +
           '<span>📱 App Android de alarmas estrictas</span>' +
-          '<a class="btn-secondary alarm-apk-btn" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.4.0/bitacora-alarmas-2.4.0.apk" download="bitacora-alarmas-2.4.0.apk">⬇ Descargar APK v2.4.0</a>' +
+          '<a class="btn-secondary alarm-apk-btn" href="https://github.com/LienzosBolivia/Habitos/releases/download/timer-bridge-v2.5.0/bitacora-alarmas-2.5.0.apk" download="bitacora-alarmas-2.5.0.apk">⬇ Descargar APK v2.5.0</a>' +
         '</div>' +
         '<details class="alarm-settings"><summary>🔔 Opciones de alarmas y Calendar</summary><div class="alarm-controls">' +
           '<button type="button" class="btn-secondary" data-action="enable-alarm">Probar (10 s)</button>' +

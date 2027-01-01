@@ -8,6 +8,7 @@ public final class AlarmReceiver extends BroadcastReceiver {
         if(Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())||Intent.ACTION_TIME_CHANGED.equals(i.getAction())||Intent.ACTION_TIMEZONE_CHANGED.equals(i.getAction())||Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())){
             NativeAlarms.maintainHistory(c);
             for(org.json.JSONObject v:NativeAlarms.all(c))if(v.optBoolean("armed")&&v.optLong("end")>System.currentTimeMillis())try{NativeAlarms.register(c,v);}catch(RuntimeException ignored){}
+            QuickCodeNotification.refresh(c);
             return;
         }
         String id=i.getStringExtra("id");if(!TimerRequest.validId(id)||!NativeAlarms.read(c,id).optBoolean("armed"))return;

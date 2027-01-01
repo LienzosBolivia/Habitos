@@ -8,6 +8,7 @@
  *   - Ajustes (Google Drive backup aislado, tipo de cambio USD, JSON, limpieza)
  */
 
+import { APK_URL, buildQuickCodesSetupUri, buildQuickCodesSyncUri, launchAndroidCodesUri } from './android-codes.js';
 import { renderSankey, renderTreemap } from './charts.js';
 import { getAuthState, pullFinanzasFromDrive, pushFinanzasToDrive, requestBitacoraDriveAuth } from './drive-sync.js';
 import {
@@ -974,7 +975,7 @@ export function renderLedgerView(container, ctx) {
     } else if (tx.kind === 'adjustment') catHtml = '<span class="fin-chip fin-chip-neutral">Ajuste conciliación</span>';
     else {
       const autoTag = tx.autoCategorizedByCode
-        ? ` <span class="fin-chip fin-chip-brass fin-mono">⚡ ${escapeHtml(tx.autoCategorizedByCode)}</span>`
+        ? ` <span class="fin-chip fin-chip-brass fin-mono">⚡ ${tx.autoCategorizedByQuickCode ? '🏷️ ' : ''}${escapeHtml(tx.autoCategorizedByCode)}</span>`
         : tx.autoCategorizedByAccount
           ? ` <span class="fin-chip fin-chip-brass fin-mono">⚡ Cta. ${escapeHtml(tx.autoCategorizedByAccount)}</span>`
           : tx.autoCategorizedByKeyword
@@ -1027,17 +1028,61 @@ export function renderLedgerView(container, ctx) {
 }
 
 /* ============================================================================
-   Vista: Ajustes (Drive backup, TC USD, JSON, Limpieza)
+   Vista: Ajustes (Códigos Android, Drive backup, TC USD, JSON, Limpieza)
    ============================================================================ */
 
 export function renderSettingsView(container, ctx) {
   const s = store.state.settings;
   const auth = getAuthState();
+  const allCodes = store.state.quickCodes || [];
+  const unmatchedCodes = allCodes.filter((q) => !q.matchedTxId).slice().sort((a, b) => b.at - a.at);
+  const matchedCodesCount = allCodes.length - unmatchedCodes.length;
+  const windowMin = Math.max(1, Number(s.quickCodeWindowMin) || 45);
 
   container.innerHTML = `
     <div class="fin-settings-stack">
       <section class="fin-card">
-        <h2 class="fin-sec-title">1. Respaldo en Google Drive (celular ↔ PC)</h2>
+        <h2 class="fin-sec-title">1. Barra fija de códigos rápidos (Android v2.5.0)</h2>
+        <p class="fin-sec-desc">Mantén una notificación fija silenciosa en tu celular para escribir las 2–3 letras justo después de pagar. No lee notificaciones bancarias; solo enlaza tus códigos por hora cuando subes tu extracto PDF/CSV.</p>
+        <div class="fin-session-box">
+          <div class="fin-session-row">
+            <span>Códigos en espera / enlazados:</span>
+            <strong class="fin-mono" style="font-size:12px;">${unmatchedCodes.length} pend. · ${matchedCodesCount} enlazado(s)</strong>
+          </div>
+          <div class="fin-session-row">
+            <span>Ventana actual de enlace por hora:</span>
+            <span class="fin-muted fin-mono" style="font-size:11.5px;">Hasta ${windowMin} min después del pago (5 min antes)</span>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-qc-pull" data-fin-auth="1">🏷️ Traer códigos del celular</button>
+          <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-qc-setup" data-fin-auth="1">Activar barra fija en Android</button>
+          <a class="fin-btn fin-btn-secondary fin-btn-sm" href="${escapeHtml(APK_URL)}" download="bitacora-alarmas-2.5.0.apk">⬇ Descargar APK v2.5.0</a>
+        </div>
+        <div class="fin-form-row" style="align-items:end;margin-bottom:${unmatchedCodes.length ? '10px' : '0'};">
+          <div class="fin-form-group" style="margin-bottom:0;">
+            <label class="fin-label" for="fin-set-qc-window">Ventana de enlace por hora (min)</label>
+            <input type="number" step="1" min="5" max="240" id="fin-set-qc-window" class="fin-input fin-mono" value="${escapeHtml(windowMin)}" />
+          </div>
+          <div>
+            <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-save-qc-window">Guardar ventana</button>
+          </div>
+        </div>
+        ${unmatchedCodes.length ? `
+          <div class="fin-inbox-list" style="margin-top:8px;">
+            ${unmatchedCodes.map((qc) => `
+              <div class="fin-tree-row">
+                <div class="fin-tree-label">
+                  <span class="fin-chip fin-chip-brass fin-mono">${escapeHtml(qc.code)}</span>
+                  <span class="fin-muted">${escapeHtml(formatDateTime(new Date(qc.at).toISOString()))}</span>
+                </div>
+                <button type="button" class="fin-btn fin-btn-ghost fin-btn-sm fin-text-expense" data-fin-qc-del="${escapeHtml(qc.id)}" title="Eliminar código">✕</button>
+              </div>`).join('')}
+          </div>` : ''}
+      </section>
+
+      <section class="fin-card">
+        <h2 class="fin-sec-title">2. Respaldo en Google Drive (celular ↔ PC)</h2>
         <p class="fin-sec-desc">Usa la sesión de Google Drive que ya tienes en Bitácora para guardar <code>bitacora_finanzas_backup.json</code> de forma aislada.</p>
         <div class="fin-session-box">
           <div class="fin-session-row">
@@ -1064,7 +1109,7 @@ export function renderSettingsView(container, ctx) {
       </section>
 
       <section class="fin-card">
-        <h2 class="fin-sec-title">2. Respaldo JSON y limpieza</h2>
+        <h2 class="fin-sec-title">3. Respaldo JSON y limpieza</h2>
         <p class="fin-sec-desc">Exporta o importa una copia local de tus cuentas, extractos, movimientos y árbol de categorías.</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-export-json">Exportar JSON</button>
@@ -1073,6 +1118,18 @@ export function renderSettingsView(container, ctx) {
         </div>
       </section>
     </div>`;
+
+  container.querySelector('#fin-qc-pull').addEventListener('click', () => launchAndroidCodesUri(buildQuickCodesSyncUri(store.state.quickCodeAckIds || [])));
+  container.querySelector('#fin-qc-setup').addEventListener('click', () => launchAndroidCodesUri(buildQuickCodesSetupUri()));
+  container.querySelector('#fin-save-qc-window').addEventListener('click', () => {
+    const val = Math.min(240, Math.max(5, Math.round(Number(container.querySelector('#fin-set-qc-window').value) || 45)));
+    store.updateSettings({ quickCodeWindowMin: val });
+    ctx.toast(`Ventana guardada (${val} min).`, 'success');
+  });
+  container.querySelectorAll('[data-fin-qc-del]').forEach((b) => b.addEventListener('click', () => {
+    store.deleteQuickCode(b.getAttribute('data-fin-qc-del'));
+    ctx.toast('Código eliminado.');
+  }));
 
   container.querySelector('#fin-set-auth').addEventListener('click', async () => {
     try { await requestBitacoraDriveAuth(); ctx.toast('Google Drive conectado.', 'success'); renderSettingsView(container, ctx); }

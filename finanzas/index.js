@@ -1,8 +1,9 @@
 /**
  * index.js — Punto de entrada del módulo Finanzas (Extractos bancarios PDF/CSV + Drive backup).
- * Expone `window.BitacoraFinanzas = { mount, refreshChrome, getBadgeCount, openUploadModal }`.
+ * Expone `window.BitacoraFinanzas = { mount, refreshChrome, getBadgeCount, openUploadModal, receiveQuickCodes }`.
  */
 
+import { buildQuickCodesSyncUri, decodeQuickCodesPayload, launchAndroidCodesUri } from './android-codes.js';
 import { onAuthChange, pullFinanzasFromDrive, pushFinanzasToDrive } from './drive-sync.js';
 import { escapeHtml, formatMoney } from './models.js';
 import { store } from './store.js';
@@ -106,6 +107,10 @@ const ctx = {
   openStatementUploadModal(initialFiles = null) {
     openStatementUploadModal(ctx, initialFiles);
   },
+
+  pullQuickCodes() {
+    launchAndroidCodesUri(buildQuickCodesSyncUri(store.state.quickCodeAckIds || []));
+  },
 };
 
 function getBadgeCount() {
@@ -138,6 +143,7 @@ function renderAll() {
   const activeCount = store.getActiveAccounts().length;
   const inboxBadge = store.getPendingTransactions().length;
   const stmtCount = store.state.statements.length;
+  const unmatchedCodes = (store.state.quickCodes || []).filter((q) => !q.matchedTxId).length;
   const hasStmtAlert = store.getAllContinuityWarnings().length > 0
     || store.state.statements.some((s) => !s.mathVerified);
 
@@ -153,6 +159,7 @@ function renderAll() {
         </div>
       </div>
       <div class="fin-hero-right">
+        <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-hdr-codes" data-fin-auth="1" title="Traer códigos rápidos de 2–3 letras desde Android">🏷️ Códigos${unmatchedCodes > 0 ? ` (${unmatchedCodes})` : ''}</button>
         <button type="button" class="fin-btn fin-btn-primary fin-btn-sm" id="fin-hdr-upload">📄 Subir extractos</button>
         <button type="button" class="fin-btn fin-btn-secondary fin-btn-sm" id="fin-hdr-cash">+ Efectivo</button>
       </div>
@@ -170,6 +177,7 @@ function renderAll() {
     <div id="fin-view-body"></div>
   `;
 
+  mountEl.querySelector('#fin-hdr-codes')?.addEventListener('click', () => ctx.pullQuickCodes());
   mountEl.querySelector('#fin-hdr-upload')?.addEventListener('click', () => ctx.openStatementUploadModal());
   mountEl.querySelector('#fin-hdr-cash')?.addEventListener('click', () => ctx.openQuickCashModal());
   mountEl.querySelectorAll('[data-fin-sub]').forEach((b) => b.addEventListener('click', () => ctx.switchSubTab(b.getAttribute('data-fin-sub'))));
@@ -181,6 +189,29 @@ function renderAll() {
   else if (ctx.subTab === 'analytics') renderAnalyticsView(body, ctx);
   else if (ctx.subTab === 'ledger') renderLedgerView(body, ctx);
   else if (ctx.subTab === 'settings') renderSettingsView(body, ctx);
+}
+
+function receiveQuickCodes(encodedBase64Url) {
+  try {
+    const decoded = decodeQuickCodesPayload(encodedBase64Url);
+    const res = store.receiveQuickCodes(decoded);
+    ctx.subTab = res.matchedCount > 0 ? 'inbox' : ctx.subTab;
+    if (res.addedCount === 0 && res.duplicateCount === 0) {
+      ctx.toast('No hay códigos rápidos nuevos en Android.');
+    } else if (res.matchedCount > 0) {
+      ctx.toast(`${res.addedCount} código(s) recibido(s) · ${res.matchedCount} pago(s) clasificado(s) por hora.`, 'success');
+    } else {
+      ctx.toast(`${res.addedCount} código(s) guardado(s). Se enlazarán al subir tu extracto PDF/CSV.`, 'success');
+    }
+    if (res.remainingOnPhone > 0) {
+      ctx.toast(`Quedan ${res.remainingOnPhone} código(s) en Android. Pulsa 🏷️ Códigos otra vez.`);
+    }
+    renderAll();
+    return res;
+  } catch (err) {
+    ctx.toast(`No se pudieron leer los códigos de Android: ${err.message}`, 'error');
+    return null;
+  }
 }
 
 function scheduleDrivePush() {
@@ -223,6 +254,12 @@ function initSubscriptions() {
 function mount(el) {
   initSubscriptions();
   mountEl = el || document.getElementById('finanzasMount');
+  if (window.__pendingFinCodesPayload) {
+    const pending = window.__pendingFinCodesPayload;
+    delete window.__pendingFinCodesPayload;
+    receiveQuickCodes(pending);
+    return;
+  }
   renderAll();
 }
 
@@ -231,4 +268,5 @@ window.BitacoraFinanzas = {
   refreshChrome: updateBitacoraDot,
   getBadgeCount,
   openUploadModal: (files = null) => ctx.openStatementUploadModal(files),
+  receiveQuickCodes,
 };

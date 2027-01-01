@@ -34,16 +34,16 @@ jobs:
           java -cp /tmp/timer-tests TimerRequestTest
           java -cp /tmp/timer-tests AlarmHistoryTest
       - run: gradle -p android-timer :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
-      - run: cp android-timer/app/build/outputs/apk/debug/app-debug.apk bitacora-alarmas-2.4.0.apk
+      - run: cp android-timer/app/build/outputs/apk/debug/app-debug.apk bitacora-alarmas-2.5.0.apk
       - uses: actions/upload-artifact@v4
         with:
           name: bitacora-temporizador-android
-          path: bitacora-alarmas-2.4.0.apk
+          path: bitacora-alarmas-2.5.0.apk
       - name: Publicar instalador
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view timer-bridge-v2.4.0 >/dev/null 2>&1; then
-            gh release create timer-bridge-v2.4.0 bitacora-alarmas-2.4.0.apk --target "$GITHUB_SHA" --title 'Bitácora · Alarmas Estrictas 2.4.0' --notes 'Elimina por completo el lector de notificaciones bancarias (Finanzas ahora funciona mediante extractos PDF/CSV en la web). Mantiene intactos los temporizadores exactos de Android, las alarmas estrictas persistentes (strict=1), la activación en lote (op=batch) y la limpieza diaria del historial.'
+          if ! gh release view timer-bridge-v2.5.0 >/dev/null 2>&1; then
+            gh release create timer-bridge-v2.5.0 bitacora-alarmas-2.5.0.apk --target "$GITHUB_SHA" --title 'Bitácora · Alarmas y Códigos Rápidos 2.5.0' --notes 'Añade una notificación fija e interactiva (estilo respuesta rápida de WhatsApp) para escribir códigos de 2–3 letras justo después de pagar y enlazarlos por hora con los extractos PDF/CSV en Finanzas. Sin lectura de notificaciones bancarias ni acceso a internet. Mantiene intactas las alarmas estrictas persistentes (strict=1), la activación en lote (op=batch) y la limpieza diaria.'
           fi
